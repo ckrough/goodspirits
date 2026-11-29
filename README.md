@@ -85,6 +85,20 @@ To add a case, create `evals/case-<pseudonym>/` with:
 
 `tests/test_evals.py`, part of `make check`, checks each case's files, tags, and graders, that the shared graders are identical in every case, that each ideal passes its case's regex graders, that `matches-ideal.md` embeds `ideal.md`, that `record-fidelity.md` ends with `record.md` under the same instructions in every case, and that no case holds a calendar date.
 
+## Releasing
+
+This section is for people who maintain the plugin.
+
+Each plugin is released on its own under [Semantic Versioning 2.0.0](https://semver.org). A change that alters what a plugin does carries a news fragment, a short note for a volunteer reading the changelog, in `plugins/<name>/changelog.d/`. Name it `<issue>.<type>.md`, or `+<slug>.<type>.md` with no issue, where the type is `feature`, `bugfix`, `doc`, `removal`, or `misc`.
+
+```
+make release PLUGIN=adoption-profile-writing VERSION=0.6.0   # outside the Claude sandbox
+```
+
+A release checks the version and a clean tree, runs `make check`, sets the version in the plugin's `plugin.json` and its marketplace entry, and has towncrier fold the fragments into `plugins/<name>/CHANGELOG.md`. It makes one commit and tags it `<name>--vX.Y.Z` (`adoption-profile-writing--v0.6.0`) with `claude plugin tag`. It never pushes; push the commit and the tag yourself.
+
+The changelog entry carries the plugin's eval score: the newest `evals/history/` summary for the writer model the skill pins, with its file name, both models, the scored commit, and each case's score with the skill, without it, and the difference. Below the table it lists every later commit that changed the plugin, or says the summary covers the release. A release needs such a summary, so run `make eval` and `make eval-record` first.
+
 ## License
 
 Apache License 2.0. See [LICENSE](LICENSE) for the full text.

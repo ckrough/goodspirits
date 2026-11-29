@@ -26,3 +26,4 @@ The pull request lists each callout that applies under Reviewer callouts, above 
 - **Phrase lists stay dense.** The curated phrase lists in `check_draft.py` are kept on long lines on purpose, so `ruff format` is not part of `make check`. Do not flag them for formatting.
 - **The checker and the template example agree.** `tests/test_check_draft.py` runs the example card in `references/profile-template.md` through `check_draft.py`. A change to either that breaks the other is an Important finding.
 - **Research citations use primary sources.** Citations under `references/` cite vendor documentation or primary academic sources, not blog or influencer content.
+- **A behavior change carries a news fragment.** A diff that changes a plugin's behavior without a news fragment in that plugin's `changelog.d/` is an Important finding.
