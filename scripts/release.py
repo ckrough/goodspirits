@@ -120,6 +120,8 @@ def paired_summary(plugin_dir: Path, model: str) -> Path:
 
 def uncovered_commits(plugin_dir: Path, scored_commit: str, repo: Path | None = None) -> list[tuple[str, str]]:
     """List (short hash, subject) of commits after `scored_commit` that change plugin behavior."""
+    if not re.fullmatch(r"[0-9a-f]{7,40}", scored_commit):
+        raise ReleaseError(f"the summary's scored commit {scored_commit!r} is not a commit hash")
     plugin_dir = Path(plugin_dir)
     repo = Path(repo) if repo else plugin_dir.parent.parent
     rel = plugin_dir.resolve().relative_to(repo.resolve()).as_posix()
@@ -231,7 +233,10 @@ def release(root: Path, plugin: str, version: str) -> None:
         raise ReleaseError("the check failed; nothing was changed")
 
     eval_fragment = plugin_dir / "changelog.d/+eval.eval.md"
-    restore = f"git restore --staged --worktree .   (also brings back the fragments towncrier removed)\nrm -f {rel}/changelog.d/+eval.eval.md"
+    towncrier = shlex.split(os.environ["TOWNCRIER"]) + [
+        "build", "--config", "towncrier.toml", "--dir", rel, "--version", version, "--yes",
+    ]  # fmt: skip
+    restore = f"git restore --staged --worktree .   # also brings back the fragments towncrier removed\nrm -f {rel}/changelog.d/+eval.eval.md"
     try:
         write_version(plugin_dir / ".claude-plugin/plugin.json", lambda data: data.update(version=version))
 
@@ -242,9 +247,6 @@ def release(root: Path, plugin: str, version: str) -> None:
 
         write_version(root / ".claude-plugin/marketplace.json", set_entry)
         eval_fragment.write_text(block, encoding="utf-8")
-        towncrier = shlex.split(os.environ["TOWNCRIER"]) + [
-            "build", "--config", "towncrier.toml", "--dir", rel, "--version", version, "--yes",
-        ]  # fmt: skip
         steps = [
             towncrier,
             ["git", "add", f"{rel}/.claude-plugin/plugin.json", ".claude-plugin/marketplace.json", f"{rel}/CHANGELOG.md", f"{rel}/changelog.d"],
@@ -257,7 +259,11 @@ def release(root: Path, plugin: str, version: str) -> None:
         raise ReleaseError(f"{error}\nTo undo the release, run:\n{restore}") from error
 
     tag_default = f'claude plugin tag {rel} -m "{plugin} %s"'
-    if run_configured("RELEASE_TAG_CMD", tag_default, root).returncode:
+    try:
+        tagged = run_configured("RELEASE_TAG_CMD", tag_default, root).returncode == 0
+    except OSError:
+        tagged = False
+    if not tagged:
         rerun = os.environ.get("RELEASE_TAG_CMD") or tag_default
         raise ReleaseError(f"the release commit is complete but the tag command failed. Rerun it from {root}:\n{rerun}")
     print(f"released {plugin} {version}: one commit and tag {plugin}--v{version}; nothing was pushed")

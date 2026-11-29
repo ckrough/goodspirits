@@ -194,6 +194,10 @@ class EvalPairingTest(unittest.TestCase):
         commit_file(self.repo, "plugins/other/file.md", message="other plugin")
         self.assertEqual(RELEASE.uncovered_commits(self.plugin, scored), [(behavior[:7], "behavior change")])
 
+    def test_non_hash_scored_commit_is_refused(self):
+        with self.assertRaisesRegex(RELEASE.ReleaseError, "not a commit hash"):
+            RELEASE.uncovered_commits(self.plugin, "--output=/tmp/x")
+
     def test_coverage_is_empty_when_nothing_changed(self):
         scored = commit_file(self.repo, "plugins/demo/a.md", message="scored")
         self.assertEqual(RELEASE.uncovered_commits(self.plugin, scored), [])
@@ -379,6 +383,14 @@ class EndToEndReleaseTest(ReleaseFixture):
         self.assertEqual(git(self.repo, "log", "-1", "--format=%s"), "chore: release alpha 1.1.0")
         self.assertEqual(git(self.repo, "tag", "--list"), "")
         self.assertIn("using override: false", result.stdout)
+
+
+    def test_missing_tag_executable_prints_the_rerun_command(self):
+        result = self.release(RELEASE_TAG_CMD="/nonexistent/tagger alpha")
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("release commit is complete", result.stderr)
+        self.assertIn("/nonexistent/tagger alpha", result.stderr)
+        self.assertNotIn("Traceback", result.stderr)
 
 
 class NoPushTest(unittest.TestCase):
