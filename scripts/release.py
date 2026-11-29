@@ -118,31 +118,57 @@ def paired_summary(plugin_dir: Path, model: str) -> Path:
     return best[1]
 
 
-def uncovered_commits(plugin_dir: Path, scored_commit: str, repo: Path | None = None) -> list[tuple[str, str]]:
-    """List (short hash, subject) of commits after `scored_commit` that change plugin behavior."""
-    if not re.fullmatch(r"[0-9a-f]{7,40}", scored_commit):
-        raise ReleaseError(f"the summary's scored commit {scored_commit!r} is not a commit hash")
+# Plugin paths that change without changing the skill under test; the recorder keeps the same list.
+EXCLUDED = ("evals/history/", "evals/results/", "changelog.d/", "CHANGELOG.md")
+
+
+def plugin_files(repo: Path, rel: str, rev: str) -> dict[str, str]:
+    """Map each tracked file under `rel` at `rev` to its blob hash, keyed relative to `rel`, minus EXCLUDED."""
+    result = subprocess.run(
+        ["git", "ls-tree", "-r", "-z", rev, "--", rel], cwd=repo, capture_output=True, text=True, check=False
+    )
+    if result.returncode:
+        raise ReleaseError(f"git ls-tree failed: {result.stderr.strip()}")
+    files = {}
+    for entry in result.stdout.split("\0"):
+        if not entry:
+            continue
+        meta, _, path = entry.partition("\t")
+        path = path.removeprefix(rel.rstrip("/") + "/")
+        if not path.startswith(EXCLUDED) and path != "CHANGELOG.md":
+            files[path] = meta.split()[2]
+    return files
+
+
+def uncovered_files(plugin_dir: Path, summary: Path, repo: Path | None = None) -> list[tuple[str, str]] | None:
+    """List (change, path) for plugin files that differ from the state a summary scored, or None when unknown.
+
+    The state is the summary's `plugin_files`, else the file map at its scored commit when that commit is in
+    this clone. A change is `added`, `removed`, or `changed`.
+    """
+    data = json.loads(Path(summary).read_text(encoding="utf-8"))
+    commit = data.get("commit", "")
+    if not isinstance(commit, str) or not re.fullmatch(r"[0-9a-f]{7,40}", commit):
+        raise ReleaseError(f"the summary's scored commit {commit!r} is not a commit hash")
     plugin_dir = Path(plugin_dir)
     repo = Path(repo) if repo else plugin_dir.parent.parent
     rel = plugin_dir.resolve().relative_to(repo.resolve()).as_posix()
-    result = subprocess.run(
-        [
-            "git", "log", "--format=%h %s", f"{scored_commit}..HEAD", "--", rel,
-            f":(exclude){rel}/evals/history", f":(exclude){rel}/changelog.d", f":(exclude){rel}/CHANGELOG.md",
-        ],
-        cwd=repo, capture_output=True, text=True, check=False,
-    )  # fmt: skip
-    if result.returncode == 128:
-        raise ReleaseError(
-            f"the scored commit {scored_commit[:12]} is not in this clone's history (a shallow clone, for example); "
-            f"fetch full history and rerun. git said: {result.stderr.strip()}"
+    scored = data.get("plugin_files")
+    if scored is None:
+        present = subprocess.run(
+            ["git", "cat-file", "-e", f"{commit}^{{commit}}"], cwd=repo, capture_output=True, check=False
         )
-    if result.returncode:
-        raise ReleaseError(f"git log failed: {result.stderr.strip()}")
-    return [tuple(line.split(" ", 1)) for line in result.stdout.splitlines() if line]  # type: ignore[misc]
+        if present.returncode:
+            return None
+        scored = plugin_files(repo, rel, commit)
+    current = plugin_files(repo, rel, "HEAD")
+    changes = [("added", path) for path in current.keys() - scored.keys()]
+    changes += [("removed", path) for path in scored.keys() - current.keys()]
+    changes += [("changed", path) for path in current.keys() & scored.keys() if current[path] != scored[path]]
+    return sorted(changes, key=lambda change: (change[1], change[0]))
 
 
-def eval_block(plugin_dir: Path, summary: Path, uncovered: list[tuple[str, str]]) -> str:
+def eval_block(plugin_dir: Path, summary: Path, uncovered: list[tuple[str, str]] | None) -> str:
     """Render the eval score block the changelog carries for a release."""
     data = json.loads(summary.read_text(encoding="utf-8"))
     lines = [
@@ -156,10 +182,12 @@ def eval_block(plugin_dir: Path, summary: Path, uncovered: list[tuple[str, str]]
     for case, row in data["cases"].items():
         lines.append(f"| {case} | {row['score_with']:.2f} | {row['score_without']:.2f} | {row['delta']:+.2f} |")
     lines.append("")
-    if uncovered:
-        lines.append("Commits after the scored commit that change the plugin:")
+    if uncovered is None:
+        lines.append("Coverage unknown: this summary predates content fingerprints and its scored commit is not in this clone.")
+    elif uncovered:
+        lines.append("Plugin files that differ from the scored state:")
         lines.append("")
-        lines.extend(f"- `{short}` {subject}" for short, subject in uncovered)
+        lines.extend(f"- {change} `{path}`" for change, path in uncovered)
     else:
         lines.append("The summary covers this release.")
     return "\n".join(lines) + "\n"
@@ -221,8 +249,7 @@ def refuse_unless_ready(root: Path, plugin: str, version: str) -> tuple[str, Pat
     if not names:
         raise ReleaseError(f"{fragments_dir} holds no news fragment; add one before releasing")
     summary = paired_summary(plugin_dir, pinned_model(plugin_dir))
-    scored = json.loads(summary.read_text(encoding="utf-8"))["commit"]
-    return eval_block(plugin_dir, summary, uncovered_commits(plugin_dir, scored, root)), plugin_dir
+    return eval_block(plugin_dir, summary, uncovered_files(plugin_dir, summary, root)), plugin_dir
 
 
 def release(root: Path, plugin: str, version: str) -> None:
