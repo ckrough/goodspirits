@@ -1,27 +1,21 @@
 # goodspirits
 
-Free writing helpers for people who volunteer or work at animal shelters and rescues. I volunteer with a shelter, built these tools for that work, and shaped them so any rescue can use them.
-
-The helper here writes **adoption profiles**: the short write-up about a dog or cat that goes on your website, kennel card, or adoption listing. You give it the animal's notes, and it gives you back an honest, warm profile that helps the right family say yes.
-
-It works in the Claude desktop app, and in claude.ai in a web browser.
+Free AI Agent plugins for volunteer work with animal shelters and rescues.
 
 ## Install
 
-Open the Claude desktop app, paste this message, and send it:
+Open your AI application and give it this prompt:
 
 > Please help me install the plugins from https://github.com/ckrough/goodspirits.
 
-Claude reads this page and walks you through four clicks. It takes about two minutes.
+Your agent will read this page and walk you through installation.
 
-If you'd rather do it yourself, these are the same four steps:
+If you'd rather do it yourself, these are steps for Claude Desktop:
 
 1. In the Claude desktop app, open **Customize** in the sidebar, then choose **Plugins**.
 2. Choose **Add**, then **Add marketplace**.
 3. Type `ckrough/goodspirits` and confirm.
 4. Find **Adoption Profile Writing** in the list (under **Discover**) and choose **Add**.
-
-That's it. Start a new conversation to use it.
 
 ### For the agent doing the install
 
