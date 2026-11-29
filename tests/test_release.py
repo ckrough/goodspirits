@@ -27,6 +27,14 @@ def load_release():
 RELEASE = load_release()
 
 
+def load_recorder():
+    path = ROOT / "plugins/adoption-profile-writing/evals/record_eval.py"
+    spec = importlib.util.spec_from_file_location("record_eval", path)
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
 def write_json(path: Path, data: dict) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text(json.dumps(data, indent=2) + "\n", encoding="utf-8")
@@ -244,6 +252,16 @@ class EvalPairingTest(unittest.TestCase):
     def test_unknown_when_no_map_and_commit_absent(self):
         commit_file(self.repo, "plugins/demo/a.md")
         self.assertIsNone(RELEASE.uncovered_files(self.plugin, self.summary_at("0" * 40)))
+
+    def test_exclusions_and_map_match_the_recorder(self):
+        recorder = load_recorder()
+        self.assertEqual(RELEASE.EXCLUDED, recorder.EXCLUDED)
+        for rel in ("skills/s/SKILL.md", "evals/case/case.yaml", "changelog.d/1.misc.md", "CHANGELOG.md", "evals/history/s.json"):
+            commit_file(self.repo, f"plugins/demo/{rel}", f"{rel}\n")
+        commit_file(self.repo, "plugins/other/file.md")
+        expected = {"skills/s/SKILL.md", "evals/case/case.yaml"}
+        self.assertEqual(set(RELEASE.plugin_files(self.repo, "plugins/demo", "HEAD")), expected)
+        self.assertEqual(RELEASE.plugin_files(self.repo, "plugins/demo", "HEAD"), recorder.plugin_files(self.plugin))
 
     def test_eval_block_renders_table_and_coverage(self):
         summary = write_summary(self.plugin, "s.json", "model-a", "2026-01-01T00:00:00.000Z", commit="a" * 40)

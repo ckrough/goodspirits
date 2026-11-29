@@ -140,6 +140,24 @@ class RecordEvalTest(unittest.TestCase):
         self.assertEqual(case["graders"]["heading"]["without"], 0.5)
         self.assertEqual(case["graders"]["skill-fired"], {"weight": 1, "scored": False, "with": 1.0, "without": None})
 
+    def test_records_blob_hashes_of_tracked_plugin_files(self):
+        (self.plugin / "CHANGELOG.md").write_text("log\n")
+        (self.plugin / "changelog.d").mkdir()
+        (self.plugin / "changelog.d/1.misc.md").write_text("n\n")
+        (self.plugin / "evals/history").mkdir()
+        (self.plugin / "evals/history/old.json").write_text("{}")
+        git(self.repo, "add", "-f", ".")
+        git(self.repo, "commit", "-q", "-m", "more", date="2026-01-01T01:00:00Z")
+        self.write_result("2026-01-02T11-00-00Z", "agent-y")
+        code, out = self.record()
+        self.assertEqual(code, 0, out)
+        [path] = [p for p in self.history() if "agent-y" in p.name]
+        expected = {
+            "SKILL.md": git(self.repo, "rev-parse", "HEAD:plugins/demo/SKILL.md"),
+            "evals/case-a/case.yaml": git(self.repo, "rev-parse", "HEAD:plugins/demo/evals/case-a/case.yaml"),
+        }
+        self.assertEqual(json.loads(path.read_text())["plugin_files"], expected)
+
     def test_records_every_model_in_the_newest_sweep(self):
         self.write_result(SWEEP, "agent-z")
         self.write_result("2026-01-02T08-00-00Z", "agent-old")
