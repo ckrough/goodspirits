@@ -1,10 +1,12 @@
 ---
 title: Release each plugin with towncrier changelogs and a per-plugin claude plugin tag
 date: 2026-11-26
-status: accepted
+status: superseded
 ---
 
 # Release each plugin with towncrier changelogs and a per-plugin claude plugin tag
+
+Superseded by [0002](0002_eval-coverage-by-contents.md).
 
 ## Context
 
