@@ -174,10 +174,12 @@ def run(command: list[str], root: Path, *, capture: bool = False) -> subprocess.
     return subprocess.run(command, cwd=root, capture_output=capture, text=True, check=False)
 
 
-def command_from_env(name: str, default: str) -> tuple[list[str], bool]:
-    """Return the command split without a shell, and whether the environment overrode the default."""
-    value = os.environ.get(name)
-    return shlex.split(value or default), bool(value)
+def run_configured(name: str, default: str, root: Path) -> subprocess.CompletedProcess:
+    """Run the command in env var `name` (or `default`), split without a shell, announcing an override."""
+    command = shlex.split(os.environ.get(name) or default)
+    if os.environ.get(name):
+        print(f"using override: {shlex.join(command)}")
+    return run(command, root)
 
 
 def write_version(path: Path, update) -> None:
@@ -225,10 +227,7 @@ def release(root: Path, plugin: str, version: str) -> None:
     block, plugin_dir = refuse_unless_ready(root, plugin, version)
     rel = plugin_dir.relative_to(root).as_posix()
 
-    check, overridden = command_from_env("RELEASE_CHECK_CMD", "make check")
-    if overridden:
-        print(f"using override: {shlex.join(check)}")
-    if run(check, root).returncode:
+    if run_configured("RELEASE_CHECK_CMD", "make check", root).returncode:
         raise ReleaseError("the check failed; nothing was changed")
 
     eval_fragment = plugin_dir / "changelog.d/+eval.eval.md"
@@ -257,13 +256,10 @@ def release(root: Path, plugin: str, version: str) -> None:
     except (ReleaseError, OSError) as error:
         raise ReleaseError(f"{error}\nTo undo the release, run:\n{restore}") from error
 
-    tag, overridden = command_from_env("RELEASE_TAG_CMD", f'claude plugin tag {rel} -m "{plugin} %s"')
-    if overridden:
-        print(f"using override: {shlex.join(tag)}")
-    if run(tag, root).returncode:
-        raise ReleaseError(
-            f"the release commit is complete but the tag command failed. Rerun it from {root}:\n{shlex.join(tag)}"
-        )
+    tag_default = f'claude plugin tag {rel} -m "{plugin} %s"'
+    if run_configured("RELEASE_TAG_CMD", tag_default, root).returncode:
+        rerun = os.environ.get("RELEASE_TAG_CMD") or tag_default
+        raise ReleaseError(f"the release commit is complete but the tag command failed. Rerun it from {root}:\n{rerun}")
     print(f"released {plugin} {version}: one commit and tag {plugin}--v{version}; nothing was pushed")
 
 
