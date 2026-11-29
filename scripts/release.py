@@ -128,7 +128,7 @@ def plugin_files(repo: Path, rel: str, rev: str) -> dict[str, str]:
         ["git", "ls-tree", "-r", "-z", rev, "--", rel], cwd=repo, capture_output=True, text=True, check=False
     )
     if result.returncode:
-        raise ReleaseError(f"git ls-tree failed: {result.stderr.strip()}")
+        raise ReleaseError(f"git ls-tree failed for {rev} under {rel}: {result.stderr.strip()}")
     files = {}
     for entry in result.stdout.split("\0"):
         if not entry:
@@ -154,6 +154,8 @@ def uncovered_files(plugin_dir: Path, summary: Path, repo: Path | None = None) -
     repo = Path(repo) if repo else plugin_dir.parent.parent
     rel = plugin_dir.resolve().relative_to(repo.resolve()).as_posix()
     scored = data.get("plugin_files")
+    if scored is not None and not isinstance(scored, dict):
+        raise ReleaseError(f"the summary's plugin_files is not a map of paths to hashes: {summary}")
     if scored is None:
         present = subprocess.run(
             ["git", "cat-file", "-e", f"{commit}^{{commit}}"], cwd=repo, capture_output=True, check=False

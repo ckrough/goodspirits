@@ -249,6 +249,15 @@ class EvalPairingTest(unittest.TestCase):
         stale = {**head, "a.md": "0" * 40}
         self.assertEqual(RELEASE.uncovered_files(self.plugin, self.summary_at("0" * 40, stale)), [("changed", "a.md")])
 
+    def test_malformed_map_is_refused(self):
+        commit_file(self.repo, "plugins/demo/a.md")
+        summary = self.summary_at("a" * 40)
+        data = json.loads(summary.read_text(encoding="utf-8"))
+        data["plugin_files"] = []
+        summary.write_text(json.dumps(data), encoding="utf-8")
+        with self.assertRaisesRegex(RELEASE.ReleaseError, "not a map"):
+            RELEASE.uncovered_files(self.plugin, summary)
+
     def test_unknown_when_no_map_and_commit_absent(self):
         commit_file(self.repo, "plugins/demo/a.md")
         self.assertIsNone(RELEASE.uncovered_files(self.plugin, self.summary_at("0" * 40)))

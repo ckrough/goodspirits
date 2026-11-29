@@ -91,7 +91,7 @@ make release PLUGIN=adoption-profile-writing VERSION=0.6.0   # outside the Claud
 
 A release checks the version and a clean tree, runs `make check`, sets the version in the plugin's `plugin.json` and its marketplace entry, and has towncrier fold the fragments into `plugins/<name>/CHANGELOG.md`. It makes one commit and tags it `<name>--vX.Y.Z` (`adoption-profile-writing--v0.6.0`) with `claude plugin tag`. It never pushes; push the commit and the tag yourself.
 
-The changelog entry carries the plugin's eval score: the newest `evals/history/` summary for the writer model the skill pins, with its file name, both models, the scored commit, and each case's score with the skill, without it, and the difference. Below the table it lists each plugin file added, removed, or changed since scoring (a release's own version bump included), says the summary covers the release, or says coverage is unknown, which happens when an older summary has no file hashes and its scored commit is not in the clone. A release needs such a summary, so run `make eval` and `make eval-record` first.
+The changelog entry carries the plugin's eval score: the newest `evals/history/` summary for the writer model the skill pins, with its file name, both models, the scored commit, and each case's score with the skill, without it, and the difference. Below the table it lists each plugin file added, removed, or changed since scoring (an earlier release's version bump included), says the summary covers the release, or says coverage is unknown, which happens when an older summary has no file hashes and its scored commit is not in the clone. A release needs such a summary, so run `make eval` and `make eval-record` first.
 
 ## License
 
