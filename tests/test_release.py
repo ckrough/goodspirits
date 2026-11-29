@@ -11,6 +11,7 @@ import subprocess
 import sys
 import tempfile
 import unittest
+import unittest.mock
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -391,6 +392,34 @@ class EndToEndReleaseTest(ReleaseFixture):
         self.assertIn("release commit is complete", result.stderr)
         self.assertIn("/nonexistent/tagger alpha", result.stderr)
         self.assertNotIn("Traceback", result.stderr)
+
+
+class SquashMergeCoverageTest(ReleaseFixture):
+    """A summary scored on a branch that was squash-merged, as this repository merges pull requests."""
+
+    def squash_merge(self, scored_commit_summary: str | None = None) -> str:
+        git(self.repo, "checkout", "-q", "-b", "work")
+        scored = commit_file(self.repo, "plugins/alpha/skills/alpha/rules.md", "scored\n", "scored work")
+        write_summary(self.repo / "plugins/alpha", "branch.json", "model-a", "2026-02-01T00:00:00.000Z", commit=scored_commit_summary or scored)
+        git(self.repo, "add", "-A")
+        git(self.repo, "commit", "-q", "-m", "record branch summary")
+        git(self.repo, "checkout", "-q", "main")
+        git(self.repo, "merge", "--squash", "work")
+        git(self.repo, "commit", "-q", "-m", "squash work")
+        return scored
+
+    def refuse_check(self) -> str:
+        with unittest.mock.patch.dict(os.environ, {"TOWNCRIER": "true"}):
+            block, _ = RELEASE.refuse_unless_ready(self.repo, "alpha", "1.1.0")
+        return block
+
+    def test_squash_merged_summary_covers_the_release(self):
+        self.squash_merge()
+        self.assertIn("The summary covers this release.", self.refuse_check())
+
+    def test_missing_scored_object_does_not_refuse(self):
+        self.squash_merge(scored_commit_summary="0" * 40)
+        self.refuse_check()
 
 
 class NoPushTest(unittest.TestCase):
