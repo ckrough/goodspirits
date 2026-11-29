@@ -135,7 +135,7 @@ def plugin_files(repo: Path, rel: str, rev: str) -> dict[str, str]:
             continue
         meta, _, path = entry.partition("\t")
         path = path.removeprefix(rel.rstrip("/") + "/")
-        if not path.startswith(EXCLUDED) and path != "CHANGELOG.md":
+        if not path.startswith(EXCLUDED):
             files[path] = meta.split()[2]
     return files
 
