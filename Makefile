@@ -15,10 +15,10 @@ test:
 	python3 -m unittest discover -s tests
 
 lint:
-	uvx ruff@0.17.5 check plugins tests
+	uvx ruff@0.17.5 check plugins scripts tests
 
 format:
-	uvx ruff@0.17.5 format plugins tests
+	uvx ruff@0.17.5 format plugins scripts tests
 
 check: test lint
 
