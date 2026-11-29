@@ -77,7 +77,7 @@ Implements `docs/specs/12_semver-release.md` (requirements 1-15) under ADR 0001.
      2. Write the version in `plugin.json` and in the plugin's own marketplace entry, with a two-space indent and a trailing newline.
      3. Write `changelog.d/+eval.eval.md`.
      4. Run `$TOWNCRIER build --config towncrier.toml --dir plugins/<name> --version <new> --yes`.
-     5. `git add` the two manifests and `CHANGELOG.md`.
+     5. `git add` the two manifests, `CHANGELOG.md`, and `changelog.d/`, so the fragment deletions land in the commit even where towncrier removes them without `git rm` (departure, from review).
      6. `git commit -m "chore: release <name> <new>"`.
      7. Run the tag command.
    - **Recovery by phase.** A failure between the first write and the commit prints `git restore --staged --worktree .` (which also brings back the fragments towncrier removed) and `rm -f plugins/<name>/changelog.d/+eval.eval.md`. A failure of the tag command says the release commit is complete and prints the exact tag command to rerun. The script never resets or pushes.

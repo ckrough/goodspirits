@@ -247,7 +247,7 @@ def release(root: Path, plugin: str, version: str) -> None:
         ]  # fmt: skip
         steps = [
             towncrier,
-            ["git", "add", f"{rel}/.claude-plugin/plugin.json", ".claude-plugin/marketplace.json", f"{rel}/CHANGELOG.md"],
+            ["git", "add", f"{rel}/.claude-plugin/plugin.json", ".claude-plugin/marketplace.json", f"{rel}/CHANGELOG.md", f"{rel}/changelog.d"],
             ["git", "commit", "-m", f"chore: release {plugin} {version}"],
         ]
         for step in steps:
