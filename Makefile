@@ -1,4 +1,4 @@
-.PHONY: setup test lint format check verify eval eval-record
+.PHONY: setup test lint format check verify eval eval-record release
 
 EVALS := plugins/adoption-profile-writing/evals
 # Writer model: the skill pins its model in its frontmatter, and that pin takes over once the skill fires,
@@ -7,6 +7,8 @@ EVALS := plugins/adoption-profile-writing/evals
 SKILL_MODEL := $(shell sed -n 's/^model: *//p' plugins/adoption-profile-writing/skills/adoption-profile-writing/SKILL.md)
 MODELS ?= $(SKILL_MODEL)
 JUDGE_MODEL ?= claude-opus-5-5
+# towncrier, pinned with the newest package date uv may resolve, so a release builds the same changelog tomorrow.
+TOWNCRIER := uvx --exclude-newer 2026-09-05T00:00:00Z towncrier@26.9.0
 
 setup:
 	@echo "No dependencies to install: the repo has no lockfile."
@@ -42,3 +44,8 @@ eval:
 # Summarize each model's run in the newest sweep into evals/history/ for committing; refuses on an uncommitted plugin.
 eval-record:
 	python3 $(EVALS)/record_eval.py
+
+# Release one plugin: `! make release PLUGIN=<name> VERSION=X.Y.Z`. Outside the Claude sandbox: the commit and the tag
+# are signed, and `claude plugin tag` needs the network. Commits and tags locally; never pushes.
+release:
+	TOWNCRIER="$(TOWNCRIER)" python3 scripts/release.py --plugin "$(PLUGIN)" --version "$(VERSION)"

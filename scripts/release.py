@@ -5,9 +5,13 @@ Standard library only. `make release PLUGIN=<name> VERSION=X.Y.Z` runs this scri
 
 from __future__ import annotations
 
+import argparse
 import json
+import os
 import re
+import shlex
 import subprocess
+import sys
 from pathlib import Path
 from typing import NamedTuple
 
@@ -141,6 +145,7 @@ def eval_block(plugin_dir: Path, summary: Path, uncovered: list[tuple[str, str]]
     data = json.loads(summary.read_text(encoding="utf-8"))
     lines = [
         f"Summary file: `{summary.name}`",
+        "",
         f"Writer model: `{data['model']}`; judge model: `{data['judge_model']}`; scored commit: `{data['commit'][:12]}`",
         "",
         "| case | with skill | without skill | delta |",
@@ -160,3 +165,121 @@ def eval_block(plugin_dir: Path, summary: Path, uncovered: list[tuple[str, str]]
 
 class ReleaseError(Exception):
     """A refusal or failure with a message for the maintainer."""
+
+
+FRAGMENT = re.compile(r"^(\d+|\+[\w.-]+)\.(feature|bugfix|doc|removal|misc)(\.\d+)?\.md$")
+
+
+def run(command: list[str], root: Path, *, capture: bool = False) -> subprocess.CompletedProcess:
+    return subprocess.run(command, cwd=root, capture_output=capture, text=True, check=False)
+
+
+def command_from_env(name: str, default: str) -> tuple[list[str], bool]:
+    """Return the command split without a shell, and whether the environment overrode the default."""
+    value = os.environ.get(name)
+    return shlex.split(value or default), bool(value)
+
+
+def write_version(path: Path, update) -> None:
+    data = json.loads(path.read_text(encoding="utf-8"))
+    update(data)
+    path.write_text(json.dumps(data, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
+
+
+def refuse_unless_ready(root: Path, plugin: str, version: str) -> tuple[str, Path]:
+    """Run every refusal, writing nothing. Return the release block text and the plugin directory."""
+    if not plugin or not version:
+        raise ReleaseError("PLUGIN and VERSION are both required: make release PLUGIN=<name> VERSION=X.Y.Z")
+    marketplace = json.loads((root / ".claude-plugin/marketplace.json").read_text(encoding="utf-8"))
+    entries = {entry["name"]: entry for entry in marketplace["plugins"]}
+    if plugin not in entries:
+        raise ReleaseError(f"{plugin!r} is not in the marketplace; known plugins: {', '.join(sorted(entries))}")
+    if not os.environ.get("TOWNCRIER"):
+        raise ReleaseError("TOWNCRIER is not set; run the release through `make release`, which sets it")
+    new = parse_semver(version)
+    plugin_dir = root / entries[plugin]["source"]
+    current_text = json.loads((plugin_dir / ".claude-plugin/plugin.json").read_text(encoding="utf-8"))["version"]
+    if not precedes(parse_semver(current_text), new):
+        raise ReleaseError(f"version {version} does not have higher precedence than the current version {current_text}")
+    if run(["git", "status", "--porcelain"], root, capture=True).stdout.strip():
+        raise ReleaseError("the working tree is not clean; commit or remove changes, untracked files included")
+    tag = f"{plugin}--v{version}"
+    if run(["git", "tag", "--list", tag], root, capture=True).stdout.strip():
+        raise ReleaseError(f"tag {tag} already exists")
+    fragments_dir = plugin_dir / "changelog.d"
+    names = sorted(p.name for p in fragments_dir.iterdir() if p.name != ".gitkeep") if fragments_dir.is_dir() else []
+    bad = [name for name in names if not FRAGMENT.match(name)]
+    if bad:
+        raise ReleaseError(
+            f"changelog.d holds files that are not news fragments: {', '.join(bad)}; "
+            "name them <issue>.<type>.md or +<slug>.<type>.md with type feature, bugfix, doc, removal, or misc"
+        )
+    if not names:
+        raise ReleaseError(f"{fragments_dir} holds no news fragment; add one before releasing")
+    summary = paired_summary(plugin_dir, pinned_model(plugin_dir))
+    scored = json.loads(summary.read_text(encoding="utf-8"))["commit"]
+    return eval_block(plugin_dir, summary, uncovered_commits(plugin_dir, scored, root)), plugin_dir
+
+
+def release(root: Path, plugin: str, version: str) -> None:
+    block, plugin_dir = refuse_unless_ready(root, plugin, version)
+    rel = plugin_dir.relative_to(root).as_posix()
+
+    check, overridden = command_from_env("RELEASE_CHECK_CMD", "make check")
+    if overridden:
+        print(f"using override: {shlex.join(check)}")
+    if run(check, root).returncode:
+        raise ReleaseError("the check failed; nothing was changed")
+
+    eval_fragment = plugin_dir / "changelog.d/+eval.eval.md"
+    restore = f"git restore --staged --worktree .   (also brings back the fragments towncrier removed)\nrm -f {rel}/changelog.d/+eval.eval.md"
+    try:
+        write_version(plugin_dir / ".claude-plugin/plugin.json", lambda data: data.update(version=version))
+
+        def set_entry(data: dict) -> None:
+            for entry in data["plugins"]:
+                if entry["name"] == plugin:
+                    entry["version"] = version
+
+        write_version(root / ".claude-plugin/marketplace.json", set_entry)
+        eval_fragment.write_text(block, encoding="utf-8")
+        towncrier = shlex.split(os.environ["TOWNCRIER"]) + [
+            "build", "--config", "towncrier.toml", "--dir", rel, "--version", version, "--yes",
+        ]  # fmt: skip
+        steps = [
+            towncrier,
+            ["git", "add", f"{rel}/.claude-plugin/plugin.json", ".claude-plugin/marketplace.json", f"{rel}/CHANGELOG.md"],
+            ["git", "commit", "-m", f"chore: release {plugin} {version}"],
+        ]
+        for step in steps:
+            if run(step, root).returncode:
+                raise ReleaseError(f"`{shlex.join(step)}` failed")
+    except (ReleaseError, OSError) as error:
+        raise ReleaseError(f"{error}\nTo undo the release, run:\n{restore}") from error
+
+    tag, overridden = command_from_env("RELEASE_TAG_CMD", f'claude plugin tag {rel} -m "{plugin} %s"')
+    if overridden:
+        print(f"using override: {shlex.join(tag)}")
+    if run(tag, root).returncode:
+        raise ReleaseError(
+            f"the release commit is complete but the tag command failed. Rerun it from {root}:\n{shlex.join(tag)}"
+        )
+    print(f"released {plugin} {version}: one commit and tag {plugin}--v{version}; nothing was pushed")
+
+
+def main(argv: list[str] | None = None) -> int:
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--plugin", default="")
+    parser.add_argument("--version", default="")
+    parser.add_argument("--root", type=Path, default=Path(__file__).resolve().parent.parent)
+    args = parser.parse_args(argv)
+    try:
+        release(args.root.resolve(), args.plugin, args.version)
+    except (ReleaseError, ValueError) as error:
+        print(f"refusing: {error}", file=sys.stderr)
+        return 1
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

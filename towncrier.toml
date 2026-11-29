@@ -1,0 +1,40 @@
+# One config for every plugin: `towncrier build --dir plugins/<name>` resolves `directory` and `filename`
+# against the plugin folder. Declaring any type replaces towncrier's defaults, so all six are listed.
+[tool.towncrier]
+directory = "changelog.d"
+filename = "CHANGELOG.md"
+start_string = "<!-- towncrier release notes start -->\n"
+title_format = "## {version} ({project_date})"
+template = "../../scripts/changelog-template.md"
+issue_format = "#{issue}"
+
+[[tool.towncrier.type]]
+directory = "feature"
+name = "Features"
+showcontent = true
+
+[[tool.towncrier.type]]
+directory = "bugfix"
+name = "Bug fixes"
+showcontent = true
+
+[[tool.towncrier.type]]
+directory = "doc"
+name = "Documentation"
+showcontent = true
+
+[[tool.towncrier.type]]
+directory = "removal"
+name = "Removals"
+showcontent = true
+
+[[tool.towncrier.type]]
+directory = "misc"
+name = "Miscellaneous"
+showcontent = true
+
+# Internal: only scripts/release.py writes this one, as the eval score block.
+[[tool.towncrier.type]]
+directory = "eval"
+name = "Eval score"
+showcontent = true

@@ -6,7 +6,9 @@ import importlib.util
 import itertools
 import json
 import os
+import shutil
 import subprocess
+import sys
 import tempfile
 import unittest
 from pathlib import Path
@@ -213,6 +215,178 @@ class EvalPairingTest(unittest.TestCase):
         listed = RELEASE.eval_block(self.plugin, summary, [("abc1234", "fix a thing")])
         self.assertIn("- `abc1234` fix a thing", listed)
         self.assertNotIn("covers this release", listed)
+
+
+def towncrier_command() -> str:
+    """The TOWNCRIER value the Makefile defines, so the tests run the pinned command."""
+    result = subprocess.run(
+        ["make", "-s", "-f", "Makefile", "-f", "-", "print-towncrier"],
+        input="print-towncrier: ; @echo $(TOWNCRIER)\n",
+        cwd=ROOT, capture_output=True, text=True, check=True,
+    )  # fmt: skip
+    return result.stdout.strip()
+
+
+class ReleaseFixture(unittest.TestCase):
+    """A two-plugin repository with a scored eval summary, a behavior commit, and a news fragment."""
+
+    def setUp(self):
+        self._tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self._tmp.cleanup)
+        self.repo = Path(self._tmp.name)
+        git(self.repo, "init", "-q", "-b", "main")
+        shutil.copy(ROOT / "towncrier.toml", self.repo / "towncrier.toml")
+        (self.repo / "scripts").mkdir()
+        shutil.copy(ROOT / "scripts/changelog-template.md", self.repo / "scripts/changelog-template.md")
+        make_marketplace(self.repo, {"alpha": ("1.0.0", "1.0.0"), "beta": ("2.0.0", "2.0.0")})
+        for name in ("alpha", "beta"):
+            plugin = self.repo / "plugins" / name
+            write_skill(plugin, name, "model-a")
+            (plugin / "changelog.d").mkdir()
+            (plugin / "changelog.d/.gitkeep").write_text("", encoding="utf-8")
+            (plugin / "CHANGELOG.md").write_text("# Changelog\n\n<!-- towncrier release notes start -->\n", encoding="utf-8")
+        git(self.repo, "add", "-A")
+        git(self.repo, "commit", "-q", "-m", "initial")
+        self.scored = git(self.repo, "rev-parse", "HEAD")
+        write_summary(self.repo / "plugins/alpha", "s.json", "model-a", "2026-01-01T00:00:00.000Z", commit=self.scored)
+        git(self.repo, "add", "-A")
+        git(self.repo, "commit", "-q", "-m", "record summary")
+        commit_file(self.repo, "plugins/alpha/skills/alpha/rules.md", message="behavior change")
+        self.fragment = "plugins/alpha/changelog.d/12.feature.md"
+        commit_file(self.repo, self.fragment, "Adds a release target for volunteers.\n", "add fragment")
+
+    def release(self, version="1.1.0", plugin="alpha", **env):
+        full = {
+            **GIT_ENV,
+            "TOWNCRIER": towncrier_command(),
+            "RELEASE_CHECK_CMD": "true",
+            "RELEASE_TAG_CMD": f"git tag -a {plugin}--v{version} -m {plugin}-{version}",
+            **env,
+        }
+        full = {key: value for key, value in full.items() if value is not None}
+        args = [sys.executable, str(ROOT / "scripts/release.py"), "--root", str(self.repo)]
+        if plugin is not None:
+            args += ["--plugin", plugin]
+        if version is not None:
+            args += ["--version", version]
+        return subprocess.run(args, env=full, capture_output=True, text=True, check=False)
+
+    def status(self) -> str:
+        return git(self.repo, "status", "--porcelain")
+
+    def assert_refused(self, result, message: str) -> None:
+        self.assertNotEqual(result.returncode, 0, result.stdout)
+        self.assertIn(message, result.stderr)
+        self.assertEqual(self.status(), "")
+
+
+class RefusalTest(ReleaseFixture):
+    def test_missing_arguments(self):
+        self.assert_refused(self.release(plugin=""), "PLUGIN and VERSION")
+        self.assert_refused(self.release(version=""), "PLUGIN and VERSION")
+
+    def test_unknown_plugin(self):
+        self.assert_refused(self.release(plugin="nope"), "not in the marketplace")
+
+    def test_towncrier_unset(self):
+        self.assert_refused(self.release(TOWNCRIER=""), "TOWNCRIER is not set")
+
+    def test_invalid_and_non_increasing_versions(self):
+        self.assert_refused(self.release(version="v1.1.0"), "not a valid SemVer")
+        self.assert_refused(self.release(version="1.0.0"), "higher precedence")
+        self.assert_refused(self.release(version="0.9.0"), "higher precedence")
+
+    def test_dirty_tree_including_untracked(self):
+        (self.repo / "stray.txt").write_text("x", encoding="utf-8")
+        result = self.release()
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("not clean", result.stderr)
+        self.assertEqual(self.status(), "?? stray.txt")
+
+    def test_existing_tag(self):
+        git(self.repo, "tag", "alpha--v1.1.0")
+        self.assert_refused(self.release(), "already exists")
+
+    def test_misnamed_fragments(self):
+        for name in ("12.feat.md", "12.feature.txt", "1.eval.md", "notes.md"):
+            with self.subTest(name=name):
+                commit_file(self.repo, f"plugins/alpha/changelog.d/{name}", "x\n", f"add {name}")
+                self.assert_refused(self.release(), name)
+                git(self.repo, "rm", "-q", f"plugins/alpha/changelog.d/{name}")
+                git(self.repo, "commit", "-q", "-m", f"remove {name}")
+
+    def test_no_fragment(self):
+        git(self.repo, "rm", "-q", self.fragment)
+        git(self.repo, "commit", "-q", "-m", "drop fragment")
+        self.assert_refused(self.release(), "no news fragment")
+
+    def test_no_paired_summary(self):
+        git(self.repo, "rm", "-q", "plugins/alpha/evals/history/s.json")
+        git(self.repo, "commit", "-q", "-m", "drop summary")
+        self.assert_refused(self.release(), "no summary for the pinned model")
+
+    def test_failing_check_stops_before_any_write(self):
+        result = self.release(RELEASE_CHECK_CMD="false")
+        self.assert_refused(result, "the check failed")
+        self.assertIn("using override: false", result.stdout)
+
+
+@unittest.skipUnless(shutil.which("uvx"), "uvx is not installed")
+class EndToEndReleaseTest(ReleaseFixture):
+    def test_release_commits_and_tags(self):
+        before = git(self.repo, "rev-parse", "HEAD")
+        result = self.release()
+        self.assertEqual(result.returncode, 0, result.stderr + result.stdout)
+        self.assertEqual(git(self.repo, "rev-list", "--count", f"{before}..HEAD"), "1")
+        self.assertEqual(self.status(), "")
+        changed = set(git(self.repo, "diff", "--name-only", "HEAD~1").splitlines())
+        self.assertEqual(
+            changed,
+            {
+                "plugins/alpha/.claude-plugin/plugin.json",
+                ".claude-plugin/marketplace.json",
+                "plugins/alpha/CHANGELOG.md",
+                self.fragment,
+            },
+        )
+        diff = git(self.repo, "diff", "-U0", "HEAD~1", "--", ".claude-plugin/marketplace.json").splitlines()
+        edits = [line for line in diff if line[:1] in "+-" and line[:3] not in ("+++", "---")]
+        self.assertEqual(edits, ['-      "version": "1.0.0"', '+      "version": "1.1.0"'])
+        beta = json.loads((self.repo / "plugins/beta/.claude-plugin/plugin.json").read_text(encoding="utf-8"))
+        self.assertEqual(beta["version"], "2.0.0")
+        market = json.loads((self.repo / ".claude-plugin/marketplace.json").read_text(encoding="utf-8"))
+        self.assertEqual(market["version"], "0.1.0")
+        self.assertEqual([p["version"] for p in market["plugins"]], ["1.1.0", "2.0.0"])
+        alpha = json.loads((self.repo / "plugins/alpha/.claude-plugin/plugin.json").read_text(encoding="utf-8"))
+        self.assertEqual(alpha["version"], "1.1.0")
+
+        changelog = (self.repo / "plugins/alpha/CHANGELOG.md").read_text(encoding="utf-8")
+        self.assertIn("## 1.1.0 (", changelog)
+        self.assertIn("Adds a release target for volunteers.", changelog)
+        self.assertIn("Summary file: `s.json`", changelog)
+        self.assertIn("| case | with skill | without skill | delta |\n|---|---|---|---|\n| case-a | 0.90 | 0.50 | +0.40 |", changelog)
+        self.assertIn("behavior change", changelog)
+        self.assertNotIn("add fragment", changelog)
+        self.assertEqual([p.name for p in (self.repo / "plugins/alpha/changelog.d").iterdir()], [".gitkeep"])
+        self.assertEqual(git(self.repo, "cat-file", "-t", "alpha--v1.1.0"), "tag")
+        self.assertEqual(git(self.repo, "rev-parse", "alpha--v1.1.0^{commit}"), git(self.repo, "rev-parse", "HEAD"))
+
+    def test_failing_tag_leaves_the_commit_and_prints_the_rerun_command(self):
+        result = self.release(RELEASE_TAG_CMD="false")
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("release commit is complete", result.stderr)
+        self.assertIn("false", result.stderr)
+        self.assertEqual(git(self.repo, "log", "-1", "--format=%s"), "chore: release alpha 1.1.0")
+        self.assertEqual(git(self.repo, "tag", "--list"), "")
+        self.assertIn("using override: false", result.stdout)
+
+
+class NoPushTest(unittest.TestCase):
+    def test_script_never_pushes(self):
+        source = (ROOT / "scripts/release.py").read_text(encoding="utf-8")
+        self.assertNotIn('"push"', source)
+        self.assertNotIn("git push", source)
+        self.assertNotIn("--push", source)
 
 
 if __name__ == "__main__":
