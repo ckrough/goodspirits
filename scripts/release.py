@@ -94,7 +94,7 @@ def pinned_model(plugin_dir: Path) -> str:
         frontmatter = text.split("---", 2)[1] if text.startswith("---") else ""
         for line in frontmatter.splitlines():
             if line.startswith("model:"):
-                models.add(line.partition(":")[2].strip())
+                models.add(line.partition(":")[2].strip().strip("'\""))
     if not models:
         raise ReleaseError(f"no skill in {plugin_dir} pins a model, so no eval summary can be paired")
     if len(models) > 1:
@@ -129,7 +129,7 @@ def uncovered_commits(plugin_dir: Path, scored_commit: str, repo: Path | None = 
     if result.returncode == 128:
         raise ReleaseError(
             f"the scored commit {scored_commit[:12]} is not in this clone's history (a shallow clone, for example); "
-            "fetch full history and rerun"
+            f"fetch full history and rerun. git said: {result.stderr.strip()}"
         )
     if result.returncode:
         raise ReleaseError(f"git log failed: {result.stderr.strip()}")

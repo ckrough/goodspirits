@@ -152,6 +152,12 @@ class EvalPairingTest(unittest.TestCase):
         write_skill(self.plugin, "one", "model-a")
         self.assertEqual(RELEASE.pinned_model(self.plugin), "model-a")
 
+    def test_pinned_model_strips_quotes(self):
+        path = self.plugin / "skills/one/SKILL.md"
+        path.parent.mkdir(parents=True)
+        path.write_text('---\nname: one\nmodel: "model-a"\n---\n', encoding="utf-8")
+        self.assertEqual(RELEASE.pinned_model(self.plugin), "model-a")
+
     def test_pinned_model_refuses_none_and_two(self):
         write_skill(self.plugin, "one", None)
         with self.assertRaises(RELEASE.ReleaseError):
