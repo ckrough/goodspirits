@@ -14,7 +14,8 @@ from typing import NamedTuple
 SEMVER = re.compile(
     r"^(?P<major>0|[1-9]\d*)\.(?P<minor>0|[1-9]\d*)\.(?P<patch>0|[1-9]\d*)"
     r"(?:-(?P<prerelease>(?:0|[1-9]\d*|\d*[a-zA-Z-][0-9a-zA-Z-]*)(?:\.(?:0|[1-9]\d*|\d*[a-zA-Z-][0-9a-zA-Z-]*))*))?"
-    r"(?:\+(?P<build>[0-9a-zA-Z-]+(?:\.[0-9a-zA-Z-]+)*))?$"
+    r"(?:\+(?P<build>[0-9a-zA-Z-]+(?:\.[0-9a-zA-Z-]+)*))?",
+    re.ASCII,
 )
 
 
@@ -28,7 +29,7 @@ class Version(NamedTuple):
 
 def parse_semver(text: str) -> Version:
     """Parse a SemVer 2.0.0 string, raising ValueError when it does not match the grammar."""
-    match = SEMVER.match(text)
+    match = SEMVER.fullmatch(text)
     if not match:
         raise ValueError(f"{text!r} is not a valid SemVer 2.0.0 version")
     return Version(

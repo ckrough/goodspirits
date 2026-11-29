@@ -37,7 +37,7 @@ def make_marketplace(root: Path, versions: dict[str, tuple[str, str]]) -> None:
 
 class SemverTest(unittest.TestCase):
     def test_rejects_invalid(self):
-        for text in ["v1.2.3", "01.2.3", "1.2", "1.2.3-", "1.2.3.4", "", "1.2.3-01", "1.2.3+"]:
+        for text in ["v1.2.3", "01.2.3", "1.2", "1.2.3-", "1.2.3.4", "", "1.2.3-01", "1.2.3+", "1.0.0\n", "\u0661.0.0"]:
             with self.subTest(text=text), self.assertRaises(ValueError):
                 RELEASE.parse_semver(text)
 
