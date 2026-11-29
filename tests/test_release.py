@@ -11,6 +11,7 @@ import subprocess
 import sys
 import tempfile
 import unittest
+import unittest.mock
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -24,6 +25,14 @@ def load_release():
 
 
 RELEASE = load_release()
+
+
+def load_recorder():
+    path = ROOT / "plugins/adoption-profile-writing/evals/record_eval.py"
+    spec = importlib.util.spec_from_file_location("record_eval", path)
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
 
 
 def write_json(path: Path, data: dict) -> None:
@@ -124,13 +133,15 @@ def commit_file(repo: Path, rel: str, text: str = "x\n", message: str = "change"
     return git(repo, "rev-parse", "HEAD")
 
 
-def write_summary(plugin: Path, name: str, model: str, started_at: str, commit: str = "abc") -> Path:
+def write_summary(plugin: Path, name: str, model: str, started_at: str, commit: str = "abc", files: dict | None = None) -> Path:
     path = plugin / "evals/history" / name
     path.parent.mkdir(parents=True, exist_ok=True)
     data = {
         "commit": commit, "started_at": started_at, "model": model, "judge_model": "judge-1",
         "cases": {"case-a": {"score_with": 0.9, "score_without": 0.5, "delta": 0.4}},
     }  # fmt: skip
+    if files is not None:
+        data["plugin_files"] = files
     path.write_text(json.dumps(data), encoding="utf-8")
     return path
 
@@ -185,27 +196,81 @@ class EvalPairingTest(unittest.TestCase):
         with self.assertRaises(RELEASE.ReleaseError):
             RELEASE.paired_summary(self.plugin, "model-a")
 
-    def test_coverage_lists_behavior_commits_only(self):
+    def summary_at(self, commit: str, files: dict | None = None) -> Path:
+        return write_summary(self.plugin, "s.json", "model-a", "2026-01-01T00:00:00.000Z", commit=commit, files=files)
+
+    def test_coverage_lists_plugin_file_changes_only(self):
         scored = commit_file(self.repo, "plugins/demo/skills/s/SKILL.md", message="scored")
-        behavior = commit_file(self.repo, "plugins/demo/skills/s/rules.md", message="behavior change")
+        commit_file(self.repo, "plugins/demo/skills/s/rules.md", message="behavior change")
         commit_file(self.repo, "plugins/demo/changelog.d/1.feature.md", message="fragment")
         commit_file(self.repo, "plugins/demo/CHANGELOG.md", message="changelog")
         commit_file(self.repo, "plugins/demo/evals/history/s.json", message="summary")
         commit_file(self.repo, "plugins/other/file.md", message="other plugin")
-        self.assertEqual(RELEASE.uncovered_commits(self.plugin, scored), [(behavior[:7], "behavior change")])
+        self.assertEqual(RELEASE.uncovered_files(self.plugin, self.summary_at(scored)), [("added", "skills/s/rules.md")])
+
+    def test_reports_changed_added_and_removed(self):
+        commit_file(self.repo, "plugins/demo/keep.md", "1\n")
+        commit_file(self.repo, "plugins/demo/gone.md", "1\n")
+        scored = commit_file(self.repo, "plugins/demo/edit.md", "1\n")
+        commit_file(self.repo, "plugins/demo/edit.md", "2\n")
+        commit_file(self.repo, "plugins/demo/new.md", "1\n")
+        git(self.repo, "rm", "-q", "plugins/demo/gone.md")
+        git(self.repo, "commit", "-q", "-m", "remove")
+        self.assertEqual(
+            RELEASE.uncovered_files(self.plugin, self.summary_at(scored)),
+            [("changed", "edit.md"), ("removed", "gone.md"), ("added", "new.md")],
+        )
 
     def test_non_hash_scored_commit_is_refused(self):
-        with self.assertRaisesRegex(RELEASE.ReleaseError, "not a commit hash"):
-            RELEASE.uncovered_commits(self.plugin, "--output=/tmp/x")
+        for files in (None, {}):
+            with self.subTest(files=files), self.assertRaisesRegex(RELEASE.ReleaseError, "not a commit hash"):
+                RELEASE.uncovered_files(self.plugin, self.summary_at("--output=/tmp/x", files))
 
     def test_coverage_is_empty_when_nothing_changed(self):
         scored = commit_file(self.repo, "plugins/demo/a.md", message="scored")
-        self.assertEqual(RELEASE.uncovered_commits(self.plugin, scored), [])
+        self.assertEqual(RELEASE.uncovered_files(self.plugin, self.summary_at(scored)), [])
 
-    def test_missing_scored_commit_gives_clear_message(self):
+    def test_squash_merge_uses_the_kept_branch_tip(self):
+        commit_file(self.repo, "plugins/demo/a.md", message="base")
+        git(self.repo, "checkout", "-q", "-b", "work")
+        scored = commit_file(self.repo, "plugins/demo/skills/s/rules.md", message="scored")
+        git(self.repo, "checkout", "-q", "main")
+        git(self.repo, "merge", "--squash", "work")
+        git(self.repo, "commit", "-q", "-m", "squash")
+        summary = self.summary_at(scored)
+        self.assertEqual(RELEASE.uncovered_files(self.plugin, summary), [])
+        commit_file(self.repo, "plugins/demo/skills/s/rules.md", "later\n", "later change")
+        self.assertEqual(RELEASE.uncovered_files(self.plugin, summary), [("changed", "skills/s/rules.md")])
+
+    def test_recorded_map_covers_an_absent_commit(self):
+        commit_file(self.repo, "plugins/demo/a.md", "1\n")
+        head = RELEASE.plugin_files(self.repo, "plugins/demo", "HEAD")
+        self.assertEqual(RELEASE.uncovered_files(self.plugin, self.summary_at("0" * 40, head)), [])
+        stale = {**head, "a.md": "0" * 40}
+        self.assertEqual(RELEASE.uncovered_files(self.plugin, self.summary_at("0" * 40, stale)), [("changed", "a.md")])
+
+    def test_malformed_map_is_refused(self):
         commit_file(self.repo, "plugins/demo/a.md")
-        with self.assertRaisesRegex(RELEASE.ReleaseError, "not in this clone's history"):
-            RELEASE.uncovered_commits(self.plugin, "0" * 40)
+        summary = self.summary_at("a" * 40)
+        data = json.loads(summary.read_text(encoding="utf-8"))
+        data["plugin_files"] = []
+        summary.write_text(json.dumps(data), encoding="utf-8")
+        with self.assertRaisesRegex(RELEASE.ReleaseError, "not a map"):
+            RELEASE.uncovered_files(self.plugin, summary)
+
+    def test_unknown_when_no_map_and_commit_absent(self):
+        commit_file(self.repo, "plugins/demo/a.md")
+        self.assertIsNone(RELEASE.uncovered_files(self.plugin, self.summary_at("0" * 40)))
+
+    def test_exclusions_and_map_match_the_recorder(self):
+        recorder = load_recorder()
+        self.assertEqual(RELEASE.EXCLUDED, recorder.EXCLUDED)
+        for rel in ("skills/s/SKILL.md", "evals/case/case.yaml", "changelog.d/1.misc.md", "CHANGELOG.md", "evals/history/s.json"):
+            commit_file(self.repo, f"plugins/demo/{rel}", f"{rel}\n")
+        commit_file(self.repo, "plugins/other/file.md")
+        expected = {"skills/s/SKILL.md", "evals/case/case.yaml"}
+        self.assertEqual(set(RELEASE.plugin_files(self.repo, "plugins/demo", "HEAD")), expected)
+        self.assertEqual(RELEASE.plugin_files(self.repo, "plugins/demo", "HEAD"), recorder.plugin_files(self.plugin))
 
     def test_eval_block_renders_table_and_coverage(self):
         summary = write_summary(self.plugin, "s.json", "model-a", "2026-01-01T00:00:00.000Z", commit="a" * 40)
@@ -216,9 +281,14 @@ class EvalPairingTest(unittest.TestCase):
         self.assertIn("`" + "a" * 12 + "`", covered)
         self.assertIn("| case-a | 0.90 | 0.50 | +0.40 |", covered)
         self.assertIn("The summary covers this release.", covered)
-        listed = RELEASE.eval_block(self.plugin, summary, [("abc1234", "fix a thing")])
-        self.assertIn("- `abc1234` fix a thing", listed)
+        listed = RELEASE.eval_block(self.plugin, summary, [("changed", "skills/s/rules.md"), ("added", "new.md")])
+        self.assertIn("Plugin files that differ from the scored state:", listed)
+        self.assertIn("- changed `skills/s/rules.md`", listed)
+        self.assertIn("- added `new.md`", listed)
         self.assertNotIn("covers this release", listed)
+        unknown = RELEASE.eval_block(self.plugin, summary, None)
+        self.assertIn("Coverage unknown: this summary predates content fingerprints and its scored commit is not in this clone.", unknown)
+        self.assertNotIn("covers this release", unknown)
 
 
 def towncrier_command() -> str:
@@ -369,7 +439,8 @@ class EndToEndReleaseTest(ReleaseFixture):
         self.assertIn("Adds a release target for volunteers.", changelog)
         self.assertIn("Summary file: `s.json`", changelog)
         self.assertIn("| case | with skill | without skill | delta |\n|---|---|---|---|\n| case-a | 0.90 | 0.50 | +0.40 |", changelog)
-        self.assertIn("behavior change", changelog)
+        self.assertIn("- added `skills/alpha/rules.md`", changelog)
+        self.assertNotIn("covers this release", changelog)
         self.assertNotIn("add fragment", changelog)
         self.assertEqual([p.name for p in (self.repo / "plugins/alpha/changelog.d").iterdir()], [".gitkeep"])
         self.assertEqual(git(self.repo, "cat-file", "-t", "alpha--v1.1.0"), "tag")
@@ -391,6 +462,34 @@ class EndToEndReleaseTest(ReleaseFixture):
         self.assertIn("release commit is complete", result.stderr)
         self.assertIn("/nonexistent/tagger alpha", result.stderr)
         self.assertNotIn("Traceback", result.stderr)
+
+
+class SquashMergeCoverageTest(ReleaseFixture):
+    """A summary scored on a branch that was squash-merged, as this repository merges pull requests."""
+
+    def squash_merge(self, scored_commit_summary: str | None = None) -> str:
+        git(self.repo, "checkout", "-q", "-b", "work")
+        scored = commit_file(self.repo, "plugins/alpha/skills/alpha/rules.md", "scored\n", "scored work")
+        write_summary(self.repo / "plugins/alpha", "branch.json", "model-a", "2026-02-01T00:00:00.000Z", commit=scored_commit_summary or scored)
+        git(self.repo, "add", "-A")
+        git(self.repo, "commit", "-q", "-m", "record branch summary")
+        git(self.repo, "checkout", "-q", "main")
+        git(self.repo, "merge", "--squash", "work")
+        git(self.repo, "commit", "-q", "-m", "squash work")
+        return scored
+
+    def refuse_check(self) -> str:
+        with unittest.mock.patch.dict(os.environ, {"TOWNCRIER": "true"}):
+            block, _ = RELEASE.refuse_unless_ready(self.repo, "alpha", "1.1.0")
+        return block
+
+    def test_squash_merged_summary_covers_the_release(self):
+        self.squash_merge()
+        self.assertIn("The summary covers this release.", self.refuse_check())
+
+    def test_missing_scored_object_does_not_refuse(self):
+        self.squash_merge(scored_commit_summary="0" * 40)
+        self.assertIn("Coverage unknown", self.refuse_check())
 
 
 class NoPushTest(unittest.TestCase):

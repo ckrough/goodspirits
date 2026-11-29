@@ -11,7 +11,9 @@ named <run-start>_<commit>_<model>.json. The result file does not name the write
 so it is read from the run's directory, or from --model for a single named result. Each
 summary names the commit of the skill that ran, so it refuses a sweep that ran at another
 commit, started with uncommitted plugin changes, or did not finish, and it refuses while
-the plugin has uncommitted changes. Standard library only.
+the plugin has uncommitted changes. A summary also records plugin_files, the blob hash of each
+tracked plugin file, so a release can list the files that differ from the scored state even when
+the scored commit never reaches the release clone. Standard library only.
 """
 
 from __future__ import annotations
@@ -26,6 +28,8 @@ from pathlib import Path
 
 # Run output that changes without changing the skill under test.
 IGNORED_DIRS = ("evals/results/", "evals/history/")
+# Plugin paths left out of plugin_files; scripts/release.py keeps the same list.
+EXCLUDED = ("evals/history/", "evals/results/", "changelog.d/", "CHANGELOG.md")
 # Written into each sweep directory: the commit and changes it started with, and its completion.
 STAMP = "source.json"
 COMPLETE = "complete"
@@ -33,6 +37,17 @@ COMPLETE = "complete"
 
 def git(cwd: Path, *args: str) -> str:
     return subprocess.run(["git", *args], cwd=cwd, check=True, capture_output=True, text=True).stdout
+
+
+def plugin_files(plugin: Path) -> dict[str, str]:
+    """Map each tracked plugin file at HEAD to its blob hash, keyed relative to the plugin, minus EXCLUDED."""
+    files = {}
+    for entry in git(plugin, "ls-tree", "-r", "-z", "HEAD").split("\0"):
+        if entry:
+            meta, _, path = entry.partition("\t")
+            if not path.startswith(EXCLUDED):
+                files[path] = meta.split()[2]
+    return files
 
 
 def newest_sweep(plugin: Path) -> list[Path]:
@@ -126,6 +141,7 @@ def summarize(result: dict, commit: str, plugin: Path, model: str, sweep: str) -
         }
     return {
         "commit": commit,
+        "plugin_files": plugin_files(plugin),
         "started_at": result.get("startedAt"),
         "claude_version": result.get("claudeVersion"),
         "plugin_version": plugins[0].get("version"),
