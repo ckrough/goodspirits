@@ -2,7 +2,7 @@
 
 This file provides guidance to Claude Code (claude.ai/code) when working with this repository.
 
-goodspirits is a Claude plugin marketplace for animal-rescue volunteers and staff. Its one plugin, `adoption-profile-writing`, writes shelter adoption profiles. The only code is two standard-library Python scripts, the draft checker `plugins/adoption-profile-writing/skills/adoption-profile-writing/scripts/check_draft.py` and the eval recorder `plugins/adoption-profile-writing/evals/record_eval.py`, plus Markdown skill files and the eval suite under `plugins/adoption-profile-writing/evals/`.
+goodspirits is a Claude plugin marketplace for animal-rescue volunteers and staff. Its one plugin, `adoption-profile-writing`, writes shelter adoption profiles. The only code is three standard-library Python scripts, the draft checker `plugins/adoption-profile-writing/skills/adoption-profile-writing/scripts/check_draft.py`, the eval recorder `plugins/adoption-profile-writing/evals/record_eval.py`, and the release script `scripts/release.py`, plus Markdown skill files and the eval suite under `plugins/adoption-profile-writing/evals/`.
 
 ## Installing for a user
 
@@ -18,12 +18,15 @@ Do not run `make` targets or edit files in this repository to install. The secti
 |---|---|
 | `make setup` | Nothing: the repo has no dependencies and no lockfile, so it only prints a note |
 | `make test` | `python3 -m unittest discover -s tests` |
-| `make lint` | `uvx ruff@0.17.5 check plugins tests` |
-| `make format` | `uvx ruff@0.17.5 format plugins tests` |
+| `make lint` | `uvx ruff@0.17.5 check plugins scripts tests` |
+| `make format` | `uvx ruff@0.17.5 format plugins scripts tests` |
 | `make check` | `make test`, then `make lint` |
 | `make verify` | `make check`, then `claude plugin validate` on the marketplace and on the plugin |
 | `make eval` | One sweep: `claude plugin eval` on the working-tree plugin once per writer model in `$(MODELS)` (default `claude-sonnet-5-5`, the model the skill pins), each with `--model`, `--judge-model $(JUDGE_MODEL)` (default `claude-opus-5-5`, a stronger model than the writer), `--threshold 0`, `--no-publish`, `--scaffold`, `--trust-plugin`, `--allow-tools Write`, and `--output-dir evals/results/<sweep>/<model>/` |
 | `make eval-record` | `evals/record_eval.py`: writes a summary of each model's run in the newest sweep, with the model and judge, to `evals/history/<run-start>_<hash>_<model>.json`, refusing when the plugin has uncommitted changes, or when the sweep ran at another commit, started with uncommitted plugin changes, or did not finish (`make eval` stamps each sweep with its commit and marks it complete) |
+| `make release PLUGIN=<name> VERSION=X.Y.Z` | `scripts/release.py`: checks the version and the tree, runs `make check`, sets the plugin's version in `plugin.json` and its marketplace entry, folds the news fragments and an eval score block into `plugins/<name>/CHANGELOG.md` with towncrier, makes one commit, and tags it `<name>--vX.Y.Z` with `claude plugin tag` |
+
+`make release` commits and tags, and never pushes. Run it as `! make release PLUGIN=... VERSION=...`, outside the Claude sandbox, because the commit and the tag are signed and `claude plugin tag` needs the network. It refuses, before writing anything, on a missing or unknown plugin, a version that is not SemVer 2.0.0 or not higher than the current one, a dirty tree (untracked files included), an existing tag, a misnamed or missing news fragment, and no eval summary for the model the skill pins. News fragments are `plugins/<name>/changelog.d/<issue>.<type>.md` or `+<slug>.<type>.md`, with type `feature`, `bugfix`, `doc`, `removal`, or `misc`; the internal `eval` type is written only by the release. The release pairs the newest `evals/history/` summary for the pinned writer model with the changelog entry and lists every later commit that changes the plugin, so a reader sees which changes the score does not cover. towncrier runs through the `TOWNCRIER` variable in the Makefile, which pins the version and a package-date cutoff. `make check` also fails when a plugin's `plugin.json` version differs from its marketplace entry's version. A failure after the first file write prints the restore commands; a failed tag command leaves the release commit in place and prints the tag command to rerun.
 
 `make eval` makes paid model calls (the five cases three times with and three times without the skill, 30 runs, about 45 minutes; the Opus judge costs more than the $5 the Sonnet judge did) and cannot start its agents inside the Claude sandbox, so run it as `! make eval`. It stays out of `check`, `verify`, and CI. Its raw output under `evals/results/` is gitignored; commit only the summaries `make eval-record` writes. The writer is the model the skill pins in its frontmatter; `make eval` refuses any other in `MODELS`, because the pin takes over once the skill fires and the with- and without-skill arms would run on different models. Change the judge with `JUDGE_MODEL=<model>`. Compare scores only between runs with the same writer model and judge, and with no change to the graders between their commits.
 
@@ -40,7 +43,7 @@ python3 -m unittest discover -s tests
 Ran N tests in N.NNNs
 
 OK
-uvx ruff@0.17.5 check plugins tests
+uvx ruff@0.17.5 check plugins scripts tests
 All checks passed!
 ```
 
