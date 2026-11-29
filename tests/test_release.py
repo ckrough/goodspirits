@@ -489,7 +489,7 @@ class SquashMergeCoverageTest(ReleaseFixture):
 
     def test_missing_scored_object_does_not_refuse(self):
         self.squash_merge(scored_commit_summary="0" * 40)
-        self.refuse_check()
+        self.assertIn("Coverage unknown", self.refuse_check())
 
 
 class NoPushTest(unittest.TestCase):
