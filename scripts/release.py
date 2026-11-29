@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import json
 import re
+import subprocess
 from pathlib import Path
 from typing import NamedTuple
 
@@ -83,3 +84,79 @@ def plugin_versions(root: Path) -> list[tuple[str, str, str]]:
         plugin = json.loads(manifest.read_text(encoding="utf-8"))
         rows.append((entry["name"], plugin["version"], entry["version"]))
     return rows
+
+
+def pinned_model(plugin_dir: Path) -> str:
+    """Return the one `model:` the plugin's skills pin, refusing when there is none or more than one."""
+    models = set()
+    for skill in sorted(Path(plugin_dir).glob("skills/*/SKILL.md")):
+        text = skill.read_text(encoding="utf-8")
+        frontmatter = text.split("---", 2)[1] if text.startswith("---") else ""
+        for line in frontmatter.splitlines():
+            if line.startswith("model:"):
+                models.add(line.partition(":")[2].strip())
+    if not models:
+        raise ReleaseError(f"no skill in {plugin_dir} pins a model, so no eval summary can be paired")
+    if len(models) > 1:
+        raise ReleaseError(f"the skills in {plugin_dir} pin more than one model: {', '.join(sorted(models))}")
+    return models.pop()
+
+
+def paired_summary(plugin_dir: Path, model: str) -> Path:
+    """Return the newest evals/history summary, by `started_at`, whose writer `model` matches."""
+    best: tuple[str, Path] | None = None
+    for path in sorted((Path(plugin_dir) / "evals/history").glob("*.json")):
+        data = json.loads(path.read_text(encoding="utf-8"))
+        if data.get("model") == model and (best is None or data["started_at"] > best[0]):
+            best = (data["started_at"], path)
+    if best is None:
+        raise ReleaseError(f"{plugin_dir}/evals/history holds no summary for the pinned model {model}")
+    return best[1]
+
+
+def uncovered_commits(plugin_dir: Path, scored_commit: str, repo: Path | None = None) -> list[tuple[str, str]]:
+    """List (short hash, subject) of commits after `scored_commit` that change plugin behavior."""
+    plugin_dir = Path(plugin_dir)
+    repo = Path(repo) if repo else plugin_dir.parent.parent
+    rel = plugin_dir.resolve().relative_to(repo.resolve()).as_posix()
+    result = subprocess.run(
+        [
+            "git", "log", "--format=%h %s", f"{scored_commit}..HEAD", "--", rel,
+            f":(exclude){rel}/evals/history", f":(exclude){rel}/changelog.d", f":(exclude){rel}/CHANGELOG.md",
+        ],
+        cwd=repo, capture_output=True, text=True, check=False,
+    )  # fmt: skip
+    if result.returncode == 128:
+        raise ReleaseError(
+            f"the scored commit {scored_commit[:12]} is not in this clone's history (a shallow clone, for example); "
+            "fetch full history and rerun"
+        )
+    if result.returncode:
+        raise ReleaseError(f"git log failed: {result.stderr.strip()}")
+    return [tuple(line.split(" ", 1)) for line in result.stdout.splitlines() if line]  # type: ignore[misc]
+
+
+def eval_block(plugin_dir: Path, summary: Path, uncovered: list[tuple[str, str]]) -> str:
+    """Render the eval score block the changelog carries for a release."""
+    data = json.loads(summary.read_text(encoding="utf-8"))
+    lines = [
+        f"Summary file: `{summary.name}`",
+        f"Writer model: `{data['model']}`; judge model: `{data['judge_model']}`; scored commit: `{data['commit'][:12]}`",
+        "",
+        "| case | with skill | without skill | delta |",
+        "|---|---|---|---|",
+    ]
+    for case, row in data["cases"].items():
+        lines.append(f"| {case} | {row['score_with']:.2f} | {row['score_without']:.2f} | {row['delta']:+.2f} |")
+    lines.append("")
+    if uncovered:
+        lines.append("Commits after the scored commit that change the plugin:")
+        lines.append("")
+        lines.extend(f"- `{short}` {subject}" for short, subject in uncovered)
+    else:
+        lines.append("The summary covers this release.")
+    return "\n".join(lines) + "\n"
+
+
+class ReleaseError(Exception):
+    """A refusal or failure with a message for the maintainer."""

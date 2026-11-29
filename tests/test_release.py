@@ -5,6 +5,8 @@ from __future__ import annotations
 import importlib.util
 import itertools
 import json
+import os
+import subprocess
 import tempfile
 import unittest
 from pathlib import Path
@@ -90,6 +92,121 @@ class VersionAgreementTest(unittest.TestCase):
                 self.assertEqual(plugin_version, entry_version)
                 RELEASE.parse_semver(plugin_version)
                 RELEASE.parse_semver(entry_version)
+
+
+GIT_ENV = {
+    **os.environ,
+    "GIT_CONFIG_COUNT": "2",
+    "GIT_CONFIG_KEY_0": "commit.gpgsign",
+    "GIT_CONFIG_VALUE_0": "false",
+    "GIT_CONFIG_KEY_1": "tag.gpgsign",
+    "GIT_CONFIG_VALUE_1": "false",
+    "GIT_AUTHOR_NAME": "Test",
+    "GIT_AUTHOR_EMAIL": "test@example.com",
+    "GIT_COMMITTER_NAME": "Test",
+    "GIT_COMMITTER_EMAIL": "test@example.com",
+}
+
+
+def git(repo: Path, *args: str) -> str:
+    result = subprocess.run(["git", *args], cwd=repo, env=GIT_ENV, capture_output=True, text=True, check=True)
+    return result.stdout.strip()
+
+
+def commit_file(repo: Path, rel: str, text: str = "x\n", message: str = "change") -> str:
+    path = repo / rel
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(text, encoding="utf-8")
+    git(repo, "add", rel)
+    git(repo, "commit", "-m", message)
+    return git(repo, "rev-parse", "HEAD")
+
+
+def write_summary(plugin: Path, name: str, model: str, started_at: str, commit: str = "abc") -> Path:
+    path = plugin / "evals/history" / name
+    path.parent.mkdir(parents=True, exist_ok=True)
+    data = {
+        "commit": commit, "started_at": started_at, "model": model, "judge_model": "judge-1",
+        "cases": {"case-a": {"score_with": 0.9, "score_without": 0.5, "delta": 0.4}},
+    }  # fmt: skip
+    path.write_text(json.dumps(data), encoding="utf-8")
+    return path
+
+
+def write_skill(plugin: Path, skill: str, model: str | None) -> None:
+    path = plugin / f"skills/{skill}/SKILL.md"
+    path.parent.mkdir(parents=True, exist_ok=True)
+    pin = f"model: {model}\n" if model else ""
+    path.write_text(f"---\nname: {skill}\ndescription: d\n{pin}---\n\n# Body\nmodel: not-frontmatter\n", encoding="utf-8")
+
+
+class EvalPairingTest(unittest.TestCase):
+    def setUp(self):
+        self._tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self._tmp.cleanup)
+        self.repo = Path(self._tmp.name)
+        self.plugin = self.repo / "plugins/demo"
+        git(self.repo, "init", "-q", "-b", "main")
+
+    def test_pinned_model_reads_frontmatter_only(self):
+        write_skill(self.plugin, "one", "model-a")
+        self.assertEqual(RELEASE.pinned_model(self.plugin), "model-a")
+
+    def test_pinned_model_refuses_none_and_two(self):
+        write_skill(self.plugin, "one", None)
+        with self.assertRaises(RELEASE.ReleaseError):
+            RELEASE.pinned_model(self.plugin)
+        write_skill(self.plugin, "one", "model-a")
+        write_skill(self.plugin, "two", "model-b")
+        with self.assertRaisesRegex(RELEASE.ReleaseError, "more than one"):
+            RELEASE.pinned_model(self.plugin)
+
+    def test_two_skills_with_the_same_pin_agree(self):
+        write_skill(self.plugin, "one", "model-a")
+        write_skill(self.plugin, "two", "model-a")
+        self.assertEqual(RELEASE.pinned_model(self.plugin), "model-a")
+
+    def test_newest_summary_for_pinned_model_wins(self):
+        write_summary(self.plugin, "old_a.json", "model-a", "2026-01-01T00:00:00.000Z")
+        newest = write_summary(self.plugin, "new_a.json", "model-a", "2026-02-01T00:00:00.000Z")
+        write_summary(self.plugin, "newer_b.json", "model-b", "2026-03-01T00:00:00.000Z")
+        self.assertEqual(RELEASE.paired_summary(self.plugin, "model-a"), newest)
+
+    def test_no_summary_for_model_refuses(self):
+        write_summary(self.plugin, "b.json", "model-b", "2026-03-01T00:00:00.000Z")
+        with self.assertRaises(RELEASE.ReleaseError):
+            RELEASE.paired_summary(self.plugin, "model-a")
+
+    def test_coverage_lists_behavior_commits_only(self):
+        scored = commit_file(self.repo, "plugins/demo/skills/s/SKILL.md", message="scored")
+        behavior = commit_file(self.repo, "plugins/demo/skills/s/rules.md", message="behavior change")
+        commit_file(self.repo, "plugins/demo/changelog.d/1.feature.md", message="fragment")
+        commit_file(self.repo, "plugins/demo/CHANGELOG.md", message="changelog")
+        commit_file(self.repo, "plugins/demo/evals/history/s.json", message="summary")
+        commit_file(self.repo, "plugins/other/file.md", message="other plugin")
+        self.assertEqual(RELEASE.uncovered_commits(self.plugin, scored), [(behavior[:7], "behavior change")])
+
+    def test_coverage_is_empty_when_nothing_changed(self):
+        scored = commit_file(self.repo, "plugins/demo/a.md", message="scored")
+        self.assertEqual(RELEASE.uncovered_commits(self.plugin, scored), [])
+
+    def test_missing_scored_commit_gives_clear_message(self):
+        commit_file(self.repo, "plugins/demo/a.md")
+        with self.assertRaisesRegex(RELEASE.ReleaseError, "not in this clone's history"):
+            RELEASE.uncovered_commits(self.plugin, "0" * 40)
+
+    def test_eval_block_renders_table_and_coverage(self):
+        summary = write_summary(self.plugin, "s.json", "model-a", "2026-01-01T00:00:00.000Z", commit="a" * 40)
+        covered = RELEASE.eval_block(self.plugin, summary, [])
+        self.assertIn("`s.json`", covered)
+        self.assertIn("`model-a`", covered)
+        self.assertIn("`judge-1`", covered)
+        self.assertIn("`" + "a" * 12 + "`", covered)
+        self.assertIn("| case-a | 0.90 | 0.50 | +0.40 |", covered)
+        self.assertIn("The summary covers this release.", covered)
+        listed = RELEASE.eval_block(self.plugin, summary, [("abc1234", "fix a thing")])
+        self.assertIn("- `abc1234` fix a thing", listed)
+        self.assertNotIn("covers this release", listed)
 
 
 if __name__ == "__main__":
