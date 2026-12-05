@@ -2,7 +2,7 @@
 
 This file provides guidance to Claude Code (claude.ai/code) when working with this repository.
 
-goodspirits is a Claude plugin marketplace for animal-rescue volunteers and staff. Its one plugin, `adoption-profile-writing`, writes shelter adoption profiles. The only code is three standard-library Python scripts, the draft checker `plugins/adoption-profile-writing/skills/adoption-profile-writing/scripts/check_draft.py`, the eval recorder `plugins/adoption-profile-writing/evals/record_eval.py`, and the release script `scripts/release.py`, plus Markdown skill files and the eval suite under `plugins/adoption-profile-writing/evals/`.
+goodspirits is a Claude plugin marketplace for animal-rescue volunteers and staff. Its one plugin, `adoption-profile-writing`, writes shelter adoption profiles. The only code is three standard-library Python scripts, the draft checker `plugins/adoption-profile-writing/skills/adoption-profile-writing/scripts/check_draft.py`, the eval recorder `plugins/adoption-profile-writing/evals/record_eval.py`, and the release script `scripts/release.py`, plus Markdown skill files and the eval suite under `plugins/adoption-profile-writing/evals/`. `voice-loop/` holds the maintainer steps and pass records for learning the profile voice from human-written examples (`voice-loop/README.md`); its `corpus/` folder is gitignored, and the folder sits outside the plugin, so it does not ship.
 
 ## Installing for a user
 
