@@ -24,8 +24,8 @@ Each change made to text that this pass commits or uploads, named by its ISO/IEC
 
 | Edit | Excerpt from | Field | Technique | Operator review | Shelter permission |
 |---|---|---|---|---|---|
-| 1 | thistle (human), negative-thistle (stilted) | Dog name | pseudonymization: `[Name]` | approved, pass day 0 | operator to confirm |
-| 2 | thistle (human), negative-thistle (stilted) | Dog name | pseudonymization: `[Name]` | approved, pass day 0 | operator to confirm |
-| 3 | yarrow (human), negative-yarrow (stilted) | Dog name | pseudonymization: `[Name]` | approved, pass day 0 | operator to confirm |
+| 1 | thistle (human), negative-thistle (stilted) | Dog name | pseudonymization: `[Name]` | approved, pass day 0 | granted by the operator, pass day 0 |
+| 2 | thistle (human), negative-thistle (stilted) | Dog name | pseudonymization: `[Name]` | approved, pass day 0 | granted by the operator, pass day 0 |
+| 3 | yarrow (human), negative-yarrow (stilted) | Dog name | pseudonymization: `[Name]` | approved, pass day 0 | granted by the operator, pass day 0 |
 
 The excerpts carry no shelter name, person, place, or date. The stilted excerpts come from drafts the skill wrote, not from the shelter.
