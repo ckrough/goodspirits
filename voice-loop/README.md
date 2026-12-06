@@ -4,21 +4,24 @@ This folder holds the maintainer steps for learning the adoption-profile voice f
 
 Each run of the loop is one pass. A pass is recorded in `voice-loop/passes/<YYYY-MM-DD>/`, de-identified and committed. The raw material lives in `voice-loop/corpus/`, which `.gitignore` excludes: it holds real profiles and records, so it is never committed.
 
-The steps below run in order. Commands that start `claude` or `make eval` make paid model calls and cannot start their agents inside the Claude sandbox, so the operator runs them with `!`.
+The steps below run in order. Commands that start `claude` or `make eval` make paid model calls and cannot start their agents inside the Claude sandbox. A Claude session isolated in a worktree also refuses any command containing `claude plugin eval`, `!` commands included, so run them in a separate terminal, such as a Rex pane split beside the session, from the worktree root.
 
 ## 1. Choose the corpus and the split
 
-1. **Collect 10 profiles** written by FOHA staff or volunteers, with each dog's record, one file per dog, named by a pseudonym: `corpus/profiles/<pseudonym>.md` and `corpus/records/<pseudonym>.md`. The profiles must be human-written, not drafts from this skill.
+1. **Collect 10 profiles** written by FOHA staff or volunteers, with each dog's record, one file per dog, named by a pseudonym: `corpus/profiles/<pseudonym>.md` and `corpus/records/<pseudonym>.md`, with the pseudonym-to-name key in `corpus/key.md`. Each profile is one the operator judges a good write-up, written by a person or drafted with an earlier version of this skill and heavily edited by a person before publishing. A ShelterLuv memos `.webarchive` converts to a record by reading its `WebMainResource` HTML; drop the Kennel Card / Website Memo section, which holds the published profile, and the ID and microchip lines, and order the entries by date. Keep the exports in `corpus/records/source/`.
 2. **Split them 7 and 3.** The 7 are analyzed. The 3 are held out: no one reads them for findings, and no excerpt from them enters the skill.
-3. **Draft the negatives.** Run the current skill on the records of the analyzed dogs (3 to 5 of them) on its pinned model, `claude-sonnet-5-5`, one run each, and copy each `profile.md` to `corpus/negatives/`. Keep the 3 to 5 that read as stiff. These are the stilted drafts that a finding must not also describe.
+3. **Draft the negatives.** Run the current skill on the records of the analyzed dogs (3 to 5 of them) on its pinned model, `claude-sonnet-5-5`, one run each, and copy each `profile.md` to `corpus/negatives/`. Each negative case sits in the base copy's `negative-cases/case-<pseudonym>/` with `prompt.md` (`runs: 1`), `case.yaml`, `fixture.sh`, `resources/record.md`, and `graders/profile-saved.md`. `--case` takes one case name, so run each case on its own. Keep the 3 to 5 that read as stiff. These are the stilted drafts that a finding must not also describe.
 
 Layout of `corpus/`:
 
 | Path | Holds |
 |---|---|
-| `profiles/<pseudonym>.md` | A human-written profile |
+| `key.md` | The pseudonym-to-name key |
+| `profiles/<pseudonym>.md` | A profile the operator judges good |
 | `records/<pseudonym>.md` | That dog's record |
+| `records/source/` | The ShelterLuv exports the records came from |
 | `negatives/` | The kept stilted drafts |
+| `brand-voice/input/` | The 7 analyzed profiles with names replaced, for upload |
 | `brand-voice/` | Brand Voice's generated guide |
 | `base/plugins/adoption-profile-writing/` | The base copy of the plugin, with `voice-cases/` and `negative-cases/` added |
 | `edit-<n>/` | `edit.patch` and the edited copy of the plugin |
@@ -28,7 +31,7 @@ Layout of `corpus/`:
 ## 2. Run Brand Voice
 
 1. Install the Brand Voice plugin in a separate Claude session, never in this repository's settings.
-2. Run its `guideline-generation` on the 7 analyzed profiles uploaded as documents. Give it no discover-brand output and no Gong, Granola, or Notion input.
+2. Run its `guideline-generation` on the 7 analyzed profiles uploaded as documents, from `corpus/brand-voice/input/`, where each dog's name is `[Name]` and the shelter's is `[Shelter]`. Give it no discover-brand output and no Gong, Granola, or Notion input.
 3. Ask for observable features of the prose only: sentence length and shape, how sections open, how sentences connect, which constructions recur.
 4. Save its guide to `corpus/brand-voice/`. Commit none of its text.
 
@@ -72,12 +75,12 @@ git apply --directory=voice-loop/corpus/edit-<n> voice-loop/corpus/edit-<n>/edit
 - `fixture.sh` and `case.yaml`, copied
 - `prompt.md`, naming the dog
 
-**Probe, then run.** Before more paid runs, run one negative case from the base copy once, with `--eval-dir negative-cases --ablation none --runs 1 --keep-temp --json voice-loop/corpus/results/probe.json` and the model and trust flags below. Confirm that the kept workspace or the JSON holds `profile.md`, that the transcript reads the skill from the copy's path and not from an installed plugin, and that the run used `claude-sonnet-5-5`. Stop if any check fails.
+**Probe, then run.** Before more paid runs, run one negative case from the base copy once, with `--eval-dir negative-cases --ablation none --runs 1 --keep-temp --json voice-loop/corpus/results/probe.json` and the model and trust flags below. The JSON does not hold the draft: it is the content of the writer's last `Write` call to `profile.md` in the kept workspace's `out/trace.jsonl`, at the `/private/tmp/e-*` path the run prints. Do not run git anywhere inside a kept workspace. Confirm that the trace holds `profile.md`, that the transcript reads the skill from the copy's path and not from an installed plugin, and that the run used `claude-sonnet-5-5`. Stop if any check fails.
 
 Run the base copy, then each edited copy:
 
 ```
-! claude plugin eval voice-loop/corpus/<copy>/plugins/adoption-profile-writing \
+claude plugin eval voice-loop/corpus/<copy>/plugins/adoption-profile-writing \
     --eval-dir voice-cases --ablation none --runs 3 --model claude-sonnet-5-5 \
     --judge-model claude-opus-5-5 --threshold 0 --no-publish --scaffold \
     --trust-plugin --allow-tools Write --keep-temp \
