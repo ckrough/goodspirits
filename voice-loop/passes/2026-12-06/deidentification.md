@@ -22,4 +22,10 @@ Each change made to text that this pass commits or uploads, named by its ISO/IEC
 
 ## Skill excerpts
 
-None yet.
+| Edit | Excerpt from | Field | Technique | Operator review | Shelter permission |
+|---|---|---|---|---|---|
+| 1 | thistle (human), negative-thistle (stilted) | Dog name | pseudonymization: `[Name]` | approved, pass day 0 | operator to confirm |
+| 2 | thistle (human), negative-thistle (stilted) | Dog name | pseudonymization: `[Name]` | approved, pass day 0 | operator to confirm |
+| 3 | yarrow (human), negative-yarrow (stilted) | Dog name | pseudonymization: `[Name]` | approved, pass day 0 | operator to confirm |
+
+The excerpts carry no shelter name, person, place, or date. The stilted excerpts come from drafts the skill wrote, not from the shelter.

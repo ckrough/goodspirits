@@ -104,6 +104,7 @@ Fixed before any redraft is read, and copied into `comparison.md` ahead of the f
 - section openings that differ from each other
 - no stock constructions repeated across cards
 - the register of the human profiles in the corpus
+- reads as engaging and attractive to an adopter
 
 ## 6. Decide what merges
 
