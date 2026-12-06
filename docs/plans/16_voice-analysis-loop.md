@@ -48,6 +48,7 @@ So held-out scoring runs against scratch plugin copies in the gitignored corpus,
 - `.gitignore`
 - `voice-loop/README.md`
 - `voice-loop/passes/`
+- `voice-loop/corpus/`: the working corpus the pass writes (profiles, records, the pseudonym key, copies, results); gitignored, so none of it is committed
 - `tests/test_voice_loop.py`
 - `tests/test_check_draft.py`
 - `README.md`
