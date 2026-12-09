@@ -1,16 +1,45 @@
 # Voice analysis loop
 
-This folder holds the maintainer steps for learning the adoption-profile voice from profiles that FOHA staff or volunteers wrote, and for testing whether a change to the skill makes its drafts read more naturally. It sits outside the plugin folder, so a marketplace install does not copy it and its files never enter a release's `plugin_files`. Only `references/voice-examples.md` and edits to the skill's own files ship.
+This folder holds the maintainer steps for learning the adoption-profile voice from profiles that FOHA staff or volunteers wrote, and for testing whether a change to the skill changes what it writes. It sits outside the plugin folder, so a marketplace install does not copy it and its files never enter a release's `plugin_files`. Only edits to the skill's own files ship.
 
 Each run of the loop is one pass. A pass is recorded in `voice-loop/passes/<YYYY-MM-DD>/`, de-identified and committed. The raw material lives in `voice-loop/corpus/`, which `.gitignore` excludes: it holds real profiles and records, so it is never committed.
 
-The steps below run in order. Commands that start `claude` or `make eval` make paid model calls and cannot start their agents inside the Claude sandbox. A Claude session isolated in a worktree also refuses any command containing `claude plugin eval`, `!` commands included, so run them in a separate terminal, such as a Rex pane split beside the session, from the worktree root.
+The loop tests behaviors of the skill, not individual drafts. Each edit names the behavior it should cause, and a pass measures how often the current skill and the edited skill produce that behavior across every record in the corpus. The published profiles are a source of behaviors to test, not an answer key: no draft is graded against the content of a published profile.
 
-## 1. Choose the corpus and the split
+## The clean room
 
-1. **Collect 10 profiles** written by FOHA staff or volunteers, with each dog's record, one file per dog, named by a pseudonym: `corpus/profiles/<pseudonym>.md` and `corpus/records/<pseudonym>.md`, with the pseudonym-to-name key in `corpus/key.md`. Each profile is one the operator judges a good write-up, written by a person or drafted with an earlier version of this skill and heavily edited by a person before publishing. A ShelterLuv memos `.webarchive` converts to a record by reading its `WebMainResource` HTML; drop the Kennel Card / Website Memo section, which holds the published profile, and the ID and microchip lines, and order the entries by date. Keep the exports in `corpus/records/source/`.
-2. **Split them 7 and 3.** The 7 are analyzed. The 3 are held out: no one reads them for findings, and no excerpt from them enters the skill.
-3. **Draft the negatives.** Run the current skill on the records of the analyzed dogs (3 to 5 of them) on its pinned model, `claude-sonnet-5-5`, one run each, and copy each `profile.md` to `corpus/negatives/`. Each negative case sits in the base copy's `negative-cases/case-<pseudonym>/` with `prompt.md` (`runs: 1`), `case.yaml`, `fixture.sh`, `resources/record.md`, and `graders/profile-saved.md`. `--case` takes one case name, so run each case on its own. Keep the 3 to 5 that read as stiff. These are the stilted drafts that a finding must not also describe.
+Every model call in a pass runs isolated, so the maintainer's own configuration cannot shape what is written or judged. A writer run in an ordinary session can load the maintainer's CLAUDE.md, rules, hooks, and plugins, and plugins synced from the maintainer's claude.ai account reach even a fresh config folder unless sync is off. `claude plugin eval` is not used: its cases allow only the listed tools, which leaves out Bash, so the skill's `check_draft.py` step never runs.
+
+**Writer runs.** Make a config folder once, outside the repository, and sign in:
+
+```
+mkdir -p ~/.claude-test && cd "$(mktemp -d)"
+CLAUDE_CONFIG_DIR=~/.claude-test claude --setting-sources user --strict-mcp-config
+```
+
+Inside that session run `/login`, then `/exit`. Add `"syncClaudeAiPlugins": false` to `~/.claude-test/settings.json`. Each writer run then starts from a new empty folder holding only `resources/record.md`:
+
+```
+CLAUDE_CONFIG_DIR=~/.claude-test claude -p \
+  "Write the adoption profile for <name>. <name>'s record is in resources/record.md. Save the finished profile, the four sections only, to profile.md." \
+  --setting-sources user --strict-mcp-config --no-session-persistence \
+  --plugin-dir <copy>/plugins/adoption-profile-writing --add-dir <copy>/plugins/adoption-profile-writing \
+  --model claude-sonnet-5-5 \
+  --allowedTools Read Glob Grep Skill Write Edit "Bash(python3:*)" "Bash(cd:*)" \
+  --output-format stream-json --verbose > stream.jsonl
+```
+
+Keep `stream.jsonl` beside the draft. Its `init` event lists the loaded plugins: anything other than the copy under test and Claude Code's built-ins means the run was not clean, and it is rerun. Confirm the stream shows `check_draft.py` running.
+
+**Analysis and judging.** Every analysis, drafting, and judging call runs through `claude -p --model claude-opus-5-5` with `--tools "" --setting-sources "" --strict-mcp-config --disable-slash-commands --no-session-persistence --system-prompt "<role>"`, from a folder outside the repository, with its inputs in the prompt.
+
+Writer runs write into `~/.claude-test`, so they run outside the Claude sandbox. A Claude session isolated in a worktree refuses some compound commands, so keep each command plain.
+
+## 1. Choose the corpus
+
+1. **Collect 10 profiles** written by FOHA staff or volunteers, with each dog's record where it can be had, one file per dog, named by a pseudonym: `corpus/profiles/<pseudonym>.md` and `corpus/records/<pseudonym>.md`, with the pseudonym-to-name key in `corpus/key.md`. Each profile is one the operator judges a good write-up, written by a person or drafted with an earlier version of this skill and heavily edited by a person before publishing. A ShelterLuv memos `.webarchive` converts to a record by reading its `WebMainResource` HTML; drop the Kennel Card / Website Memo section, which holds the published profile, and the ID and microchip lines, and order the entries by date. Keep the exports in `corpus/records/source/`.
+2. **Make name-free copies** of the profiles in `corpus/brand-voice/input/`, with each dog's name as `[Name]`, the shelter's as `[Shelter]`, and other names as bracketed placeholders.
+3. **Write the current skill's drafts.** Run the base copy (below) three times on every record in the clean room. These are the comparison side of the paired reading and the base side of every test.
 
 Layout of `corpus/`:
 
@@ -20,102 +49,54 @@ Layout of `corpus/`:
 | `profiles/<pseudonym>.md` | A profile the operator judges good |
 | `records/<pseudonym>.md` | That dog's record |
 | `records/source/` | The ShelterLuv exports the records came from |
-| `negatives/` | The kept stilted drafts |
-| `brand-voice/input/` | The 7 analyzed profiles with names replaced, for upload |
-| `brand-voice/` | Brand Voice's generated guide |
-| `base/plugins/adoption-profile-writing/` | The base copy of the plugin, with `voice-cases/` and `negative-cases/` added |
+| `brand-voice/input/` | The profiles with names replaced |
+| `base/plugins/adoption-profile-writing/` | The base copy of the plugin |
 | `edit-<n>/` | `edit.patch` and the edited copy of the plugin |
-| `results/<copy>/` | One eval run's output |
-| `blind/` | The blind-read drafts and `key.md` |
+| `cleanroom/<copy>/` | Each writer run's draft (`<pseudonym>_run<k>.md`) and stream |
+| `paired/` | The paired reading |
+| `pass<k>/` | Each edit's proposal and behavior, and the scores |
 
-## 2. Run Brand Voice
+## 2. Read the pairs
 
-1. Install the Brand Voice plugin in a separate Claude session, never in this repository's settings.
-2. Run its `guideline-generation` on the 7 analyzed profiles uploaded as documents, from `corpus/brand-voice/input/`, where each dog's name is `[Name]` and the shelter's is `[Shelter]`. Give it no discover-brand output and no Gong, Granola, or Notion input.
-3. Ask for observable features of the prose only: sentence length and shape, how sections open, how sentences connect, which constructions recur.
-4. Save its guide to `corpus/brand-voice/`. Commit none of its text.
+For each dog that has both a profile and a record, give one isolated call the name-free profile and the current skill's three drafts of the same record, with the dog's name replaced by `[Name]`. Ask for behaviors of the writing that the human profile shows and the drafts do not, each one something a reader could check by pointing at sentences, phrased as an instruction, with quotes from both sides and a count of the drafts that show it. Save the answer to `corpus/paired/`.
 
-## 3. Gate the findings
+**A behavior is carried when at least 2 of the human profiles show it and no current-skill draft of those dogs does.** Restate each in our own words in `findings.md`, with the profiles that show it and the draft count.
 
-Read each Brand Voice finding against the 7 analyzed profiles and the negatives, by hand. Restate it in our own words in `findings.md`, with:
+## 3. Draft the edits
 
-- `n/7`: how many analyzed profiles show it
-- whether any negative shows it
-- its confidence
+One edit per carried behavior. Give an isolated call the skill's `SKILL.md` and `references/profile-template.md` and the behavior, and ask for the smallest change that makes the skill's drafts show it wherever the record supports it, without stating anything the record does not support. Ask it to quote any existing rule the change conflicts with or that already covers the behavior, and to return the change as exact replacements. Keep the answer in `corpus/pass<k>/edit-<n>/proposal.md`.
 
-**A finding is High when at least 3 of the 7 profiles show it and no negative does.** Only High findings become edits.
+Build each edited copy from the base copy by applying the replacements, and save the diff as `corpus/edit-<n>/edit.patch`. Check that `SKILL.md` stays under 500 lines and that the template's `## Example` card still passes `check_draft.py` with its placeholders filled, as `tests/test_check_draft.py` fills them.
 
-## 4. Draft the edits
+Show each edit to the operator. Any phrase it quotes from a human profile is an excerpt: de-identify it to NIST SP 800-188 and add a row to `deidentification.md` naming each change by its ISO/IEC 20889 technique (pseudonymization, generalization, suppression), with the operator's review and the shelter's permission. Record the edit's type, behavior, and approval in `edits.md`. The pass folder holds no calendar dates, so approval is a day offset from the folder's date ("pass day 0", "pass day 2"). Nothing is committed to the skill before the approval is recorded.
 
-One edit per High finding, in this order of preference: a paired example, then a rule deletion, then a rewording.
-
-- **Paired example.** One `<example>` block in `references/voice-examples.md` holding a `<human>` excerpt from an analyzed profile and a `<stilted>` excerpt of the same content from a negative, followed by one sentence on what the human version does, stated as what to do. The pairs vary in openings, length, and phrasing, and draw on at least two of the four sections.
-- **Rule deletion or rewording.** A change to `SKILL.md` or `references/profile-template.md`. If it rewords the `## Example` card in the template, rerun `tests/test_check_draft.py` against the edited copy.
-
-Save each edit as a patch against `<base>`, the last commit before any skill edit, as `corpus/edit-<n>/edit.patch`. A pair's patch creates `voice-examples.md` with that one pair and adds the `SKILL.md` pointers in procedure step 4 and in the References table.
-
-Show each edit to the operator. De-identify every excerpt to NIST SP 800-188 and add a row to `deidentification.md` naming each change by its ISO/IEC 20889 technique (pseudonymization, generalization, suppression), with the operator's review and the shelter's permission. Record the edit's type, finding, and approval in `edits.md`. The pass folder holds no calendar dates, so approval is a day offset from the folder's date ("pass day 0", "pass day 2"). Nothing is committed to the skill before the approval is recorded.
-
-## 5. Compare the held-out dogs
-
-**Copies.** Build the base copy from `<base>`, and one edited copy per edit, so each edit is scored alone:
+**Copies.** Build the base copy from `<base>`, the last commit before any skill edit:
 
 ```
 mkdir -p voice-loop/corpus/base
 git archive <base> plugins/adoption-profile-writing | tar -x -C voice-loop/corpus/base
-cp -R voice-loop/corpus/base voice-loop/corpus/edit-<n>
-git apply --directory=voice-loop/corpus/edit-<n> voice-loop/corpus/edit-<n>/edit.patch
 ```
 
-**Cases.** Each held-out dog gets `voice-cases/case-<pseudonym>/` in the base copy, copied unchanged into every edited copy. It holds:
+## 4. Test each behavior
 
-- the 14 shared graders copied unchanged from `evals/case-juniper/graders/`: `profile-saved`, `skill-fired`, the four `heading-*`, and the eight `rubric-*`
-- `matches-ideal.md`, with the dog's human profile as the ideal and 3 to 5 required facts from the profile and the record, confirmed by the operator before the base run and reused unchanged
-- `record-fidelity.md`, with the dog's record, built as the main README's "To add a case" describes
-- `fixture.sh` and `case.yaml`, copied
-- `prompt.md`, naming the dog
+Run each edited copy three times on every record in the clean room. Then record in `comparison.md`, for each edit:
 
-**Probe, then run.** Before more paid runs, run one negative case from the base copy once, with `--eval-dir negative-cases --ablation none --runs 1 --keep-temp --json voice-loop/corpus/results/probe.json` and the model and trust flags below. The JSON does not hold the draft: it is the content of the writer's last `Write` call to `profile.md` in the kept workspace's `out/trace.jsonl`, at the `/private/tmp/e-*` path the run prints. Do not run git anywhere inside a kept workspace. Confirm that the trace holds `profile.md`, that the transcript reads the skill from the copy's path and not from an installed plugin, and that the run used `claude-sonnet-5-5`. Stop if any check fails.
+1. **Behavior rate.** An isolated judge reads each base draft and each edited draft against a test for the edit's behavior and answers SHOWN or NOT SHOWN, quoting the sentence that decided it. Report the count for each side out of the number of drafts.
+2. **Record fidelity.** The `record-fidelity` grader's criteria, with the dog's record, run as an isolated judge on every draft. Report passes for base and for each edit. Confirm by hand against the record each detail that the edit's behavior adds (a new clause, a new setting) and note whether base drafts had it too.
+3. **The operator's read.** For each dog whose base and edited first-run drafts differ on the behavior, show the operator the sentence from each side, labeled. The operator judges whether the behavior is an improvement where it appears.
 
-Run the base copy, then each edited copy:
+## 5. Decide what merges
 
-```
-claude plugin eval voice-loop/corpus/<copy>/plugins/adoption-profile-writing \
-    --eval-dir voice-cases --ablation none --runs 3 --model claude-sonnet-5-5 \
-    --judge-model claude-opus-5-5 --threshold 0 --no-publish --scaffold \
-    --trust-plugin --allow-tools Write --keep-temp \
-    --output-dir voice-loop/corpus/results/<copy>
-```
+**An edit merges when** the edited skill shows its behavior in at least 6 more of its 18 drafts (6 records, 3 runs) than base does, the operator judges the behavior an improvement, and `record-fidelity` does not fall. A lower score on another grader is investigated, not a veto. Passes continue until an edit merges or the operator stops the loop.
 
-**Five results per dog and per edit**, recorded in `comparison.md`. The grader score is the mean over the 3 runs of a case. The other four use the first run's `profile.md` from each arm.
-
-1. **Grader score**, with each grader's verdict.
-2. **Fact trace.** The `record-fidelity` verdict. Confirm each detail it reports as untraced by hand against the record, and note whether the base draft had it too.
-3. **`diogenes:audit`** on both drafts, run in a session where diogenes is enabled. It is naturalness evidence, not an accuracy check.
-4. **Two-order Opus comparison.** Run `claude -p --model claude-opus-5-5` once with the base draft as A and the edited draft as B, and once reversed, asking which reads more natural against the criteria below. A verdict counts only when it holds in both orders.
-5. **Blind read.** Pick each dog's order with `shuf -n1 -e A B`, write the pairing to `corpus/blind/key.md`, and show the operator the drafts as A and B. The agent does not open or mention the key until the operator's verdict is in `comparison.md`.
-
-### Naturalness criteria
-
-Fixed before any redraft is read, and copied into `comparison.md` ahead of the first result:
-
-- sentences of varied length and shape
-- sentences that lead into each other rather than standing as a list
-- section openings that differ from each other
-- no stock constructions repeated across cards
-- the register of the human profiles in the corpus
-- reads as engaging and attractive to an adopter
-
-## 6. Decide what merges
-
-**An edit merges only when** the operator's blind read finds the edited draft more natural for all 3 held-out dogs, and none of the 3 has a lower grader score, a new untraced detail, or a worse `diogenes:audit` verdict. Three dogs give directional evidence, not a statistical result, so an edit that helps two dogs and leaves the third unchanged is rejected.
-
-1. Mark each edit `merged` or `rejected` in `edits.md`, with the reason for each rejection.
-2. Apply each kept patch to the branch as its own commit, in order, with `make check` passing before each commit. A rejected edit never enters branch history.
-3. **Bundle check.** Redraft the 3 held-out dogs once from a copy of the branch's `HEAD` and rerun all five results. On a regression, the operator chooses which edit to drop. Drop it with `git revert`, record it, and repeat the check.
-4. Write `plugins/adoption-profile-writing/changelog.d/16.feature.md` for a volunteer reading the changelog, and have the operator review the pass folder and `voice-examples.md` for de-identification.
+1. Mark each edit `merged` or `rejected` in `edits.md`, with the reason.
+2. Apply each kept edit to the branch as its own commit, in order, with `make check` passing before each commit, and confirm the branch's skill files then match the tested copy. A rejected edit never enters branch history.
+3. Edits are tested one at a time. The operator decides whether to run the kept edits together once before they ship.
+4. Write `plugins/adoption-profile-writing/changelog.d/<issue>.feature.md` for a volunteer reading the changelog, and have the operator review the pass folder for de-identification.
 5. Before the next release, run `! make eval` and `make eval-record` on the merged skill, so the changelog shows the changes as covered.
 
 ## Pass records
 
-A pass folder holds five files: `corpus.md` (pseudonyms, the split, which records the negatives came from), `findings.md`, `edits.md`, `comparison.md`, and `deidentification.md`. No file names a real animal, person, shelter, or shelter ID, and none holds a calendar date or a year beyond the folder's own name. Cite sources without years, as the main README's "To add a case" requires. `tests/test_voice_loop.py` checks the five files and the absence of dates.
+A pass folder holds five files: `corpus.md`, `findings.md`, `edits.md`, `comparison.md`, and `deidentification.md`. No file names a real animal, person, shelter, or shelter ID, and none holds a calendar date or a year beyond the folder's own name. Cite sources without years, as the main README's "To add a case" requires. `tests/test_voice_loop.py` checks the five files and the absence of dates.
+
+The first pass (`2026-12-06`) used Brand Voice, `claude plugin eval`, and draft-against-draft comparisons, and its records describe that method. The second pass (`2026-12-08`) is the first run of the method above.

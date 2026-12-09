@@ -142,6 +142,8 @@ So held-out scoring runs against scratch plugin copies in the gitignored corpus,
 
 ### Part 2: one pass (operator in the loop)
 
+**Amended after the first pass.** The steps below ran as the first pass (`voice-loop/passes/2026-12-06/`), which merged no edit. By operator decision the spec's amendment (Flagged concerns, "Amendment by operator decision after the first pass") replaced them for the second pass (`voice-loop/passes/2026-12-08/`): a clean room for every writer and judge, a paired reading in place of Brand Voice, edits drafted in isolated calls, and behavior rates over all six records in place of held-out grader scores and blind reads. `voice-loop/README.md` describes the amended steps. The second pass merged edits 5, 6, and 7 as one commit each. The operator declined a run of the three edits together, which stands in for the bundle check in step 9.
+
 4. **Base copy, probe, split, and negatives.**
 
    **Probe.** Build the base copy. Before more paid runs, the operator runs a one-case probe: one negative case, `--eval-dir negative-cases --ablation none --runs 1 --keep-temp --json voice-loop/corpus/results/probe.json`, plus the model and trust flags above. Confirm three things:

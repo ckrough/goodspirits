@@ -83,7 +83,7 @@ To add a case, create `evals/case-<pseudonym>/` with:
 
 This section is for people who maintain the plugin.
 
-`voice-loop/README.md` holds the steps for learning the profile voice from profiles that FOHA staff or volunteers wrote: choose a corpus, run Brand Voice on it, gate the findings, draft skill edits, compare the skill's drafts for held-out dogs with and without each edit, and merge only the edits that read more natural for all of them. The raw corpus stays in the gitignored `voice-loop/corpus/`, and each pass leaves a de-identified record under `voice-loop/passes/`. The folder sits outside the plugin, so a marketplace install does not copy it.
+`voice-loop/README.md` holds the steps for learning the profile voice from profiles that FOHA staff or volunteers wrote: choose a corpus, read each published profile beside the skill's drafts of the same record to find behaviors the skill is missing, draft one skill edit per behavior, and measure how often the skill produces each behavior with and without the edit across every record. An edit merges when it raises the behavior's rate, the operator judges the behavior an improvement, and record fidelity does not fall. Every writer and judge runs in a clean room, isolated from the maintainer's own Claude configuration. The raw corpus stays in the gitignored `voice-loop/corpus/`, and each pass leaves a de-identified record under `voice-loop/passes/`. The folder sits outside the plugin, so a marketplace install does not copy it.
 
 ## Releasing
 
