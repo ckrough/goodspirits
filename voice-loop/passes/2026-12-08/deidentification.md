@@ -15,7 +15,7 @@ Each change made to text that this pass commits or uploads, named by its ISO/IEC
 | Upload | Field | Technique |
 |---|---|---|
 | Paired reading and edit drafting (isolated `claude -p` calls) | Dog name in the human profiles and drafts | pseudonymization: `[Name]` |
-| Blind-read pages | Dog names, playmates' names, shelter name | pseudonymization: Sorrel, Fennel, Briar, Rook, Wren, `[Shelter]` |
+| The operator's behavior-read page | Dog names, playmates' names, shelter name | pseudonymization: each dog's pseudonym, Rook, Wren, `[Shelter]` |
 
 ## Skill excerpts
 
