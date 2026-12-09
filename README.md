@@ -79,6 +79,12 @@ To add a case, create `evals/case-<pseudonym>/` with:
 
 `tests/test_evals.py`, part of `make check`, checks each case's files, tags, and graders, that the shared graders are identical in every case, that each ideal passes its case's regex graders, that `matches-ideal.md` embeds `ideal.md`, that `record-fidelity.md` ends with `record.md` under the same instructions in every case, and that no case holds a calendar date.
 
+## Voice analysis
+
+This section is for people who maintain the plugin.
+
+`voice-loop/README.md` holds the steps for learning the profile voice from profiles that FOHA staff or volunteers wrote: choose a corpus, read each published profile beside the skill's drafts of the same record to find behaviors the skill is missing, draft one skill edit per behavior, and measure how often the skill produces each behavior with and without the edit across every record. An edit merges when it raises the behavior's rate by at least 6 of 18 drafts, the operator judges the behavior an improvement, and record fidelity does not fall. Every writer and judge runs in a clean room, isolated from the maintainer's own Claude configuration. The raw corpus stays in the gitignored `voice-loop/corpus/`, and each pass leaves a de-identified record under `voice-loop/passes/`. The folder sits outside the plugin, so a marketplace install does not copy it.
+
 ## Releasing
 
 This section is for people who maintain the plugin.
